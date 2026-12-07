@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="public/icons/icon-192.png" alt="FRAME Idea Assessor logo" width="128" height="128" />
+</p>
+
 # FRAME Idea Assessor
 
 A stateless, privacy-first web application and PWA that assesses AI ideas and business cases against the **[FRAME Governance Framework](https://github.com/ianloe/FRAME)** (`v1.0`).
