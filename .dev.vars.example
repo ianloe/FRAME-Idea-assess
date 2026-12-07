@@ -1,0 +1,4 @@
+# Copy this file to .dev.vars for local Cloudflare Pages Functions development.
+# NEVER commit .dev.vars or real API keys to git.
+OPENROUTER_API_KEY=sk-or-v1-your-key-here
+OPENROUTER_MODEL=google/gemini-2.5-flash
