@@ -113,8 +113,17 @@ async function fetchCompletion(
     choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
   };
   try {
-    data = (await res.json()) as typeof data;
+    data = await Promise.race([
+      res.json() as Promise<typeof data>,
+      new Promise<never>((_, reject) => {
+        setTimeout(() => {
+          controller.abort();
+          reject(new OpenRouterError('Upstream AI response timed out. Please try again.', 504));
+        }, Math.max(1_000, timeoutMs));
+      }),
+    ]);
   } catch (err) {
+    if (err instanceof OpenRouterError) throw err;
     if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
       throw new OpenRouterError('Upstream AI response timed out. Please try again.', 504);
     }
