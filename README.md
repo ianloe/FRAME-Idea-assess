@@ -98,7 +98,7 @@ Cloudflare Access is **required** in production. Every `/api/*` endpoint verifie
    npx wrangler kv namespace create BUDGET_KV
    ```
    Put the returned `id` into `[[kv_namespaces]]` in `wrangler.toml`. Note: KV is eventually consistent (best effort), so the OpenRouter key credit limit remains your hard spend cap. In production, if `BUDGET_KV` (or `BUDGET_DO`) or the rate limit bindings are missing, the API fails closed with `503`.
-5. Configure **Rate Limiting namespaces**: `[[ratelimits]]` in `wrangler.toml` uses `namespace_id = "1001"` (10/min per user) and `"1002"` (60/min per IP). Each `namespace_id` can be any positive integer unique within your Cloudflare account.
+5. **Rate limiting on Pages**: Cloudflare Pages `wrangler.toml` does not support `[[ratelimits]]` bindings, so `BUDGET_KV` also backs the per-minute rate limiters (`10/min` per user, `60/min` per IP) automatically.
 
 ### Environment Variables & Bindings
 

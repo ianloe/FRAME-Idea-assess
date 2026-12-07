@@ -11,6 +11,7 @@ import { MemoryBudgetStore, checkAndConsumeBudget } from '../../functions/lib/bu
 import { callOpenRouterJson, resolveBudgetStore } from '../../functions/lib/openrouter';
 import {
   RateLimitBinding,
+  createKvRateLimiter,
   enforceRateLimits,
   isAllowedOrigin,
 } from '../../functions/lib/security';
@@ -245,6 +246,19 @@ describe('Fail-closed budget, rate limits, origin, streaming body & hashed logs 
       status: 503,
       error: 'Rate limiter unavailable.',
     });
+
+    // KV-backed rate limiter test
+    const kvMap = new Map<string, string>();
+    const fakeKv = {
+      get: async (k: string) => kvMap.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        kvMap.set(k, v);
+      },
+    };
+    const kvLimiter = createKvRateLimiter(fakeKv, 2, 60);
+    expect((await kvLimiter.limit({ key: 'user:test@example.com' })).success).toBe(true);
+    expect((await kvLimiter.limit({ key: 'user:test@example.com' })).success).toBe(true);
+    expect((await kvLimiter.limit({ key: 'user:test@example.com' })).success).toBe(false);
   });
 
   it('checks all 3 budget limits before incrementing so denied calls consume 0 quota', async () => {

@@ -1,4 +1,4 @@
-name = "frame-idea-assessor"
+name = "frame-idea-assess"
 compatibility_date = "2025-02-01"
 pages_build_output_dir = "dist"
 
@@ -9,22 +9,10 @@ DAILY_CALLS_GLOBAL = "500"
 HOURLY_CALLS_PER_USER = "60"
 AI_DISABLED = "false"
 
-# Shared budget store (REQUIRED in production; fails closed with 503 if missing).
-# Create with: npx wrangler kv namespace create BUDGET_KV
-# Replace the placeholder id below with your generated KV namespace id.
+# Shared budget & rate-limit KV store (REQUIRED in production; fails closed with 503 if missing).
+# Cloudflare Pages does not support [[ratelimits]] in wrangler.toml, so BUDGET_KV backs both
+# per-minute rate limits and hourly/daily spend caps.
 # Note: KV is eventually consistent (best effort); set a hard credit limit on your OpenRouter key.
 [[kv_namespaces]]
 binding = "BUDGET_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
-
-# Cloudflare Workers Rate Limiting bindings (REQUIRED in production; fails closed with 503 if missing).
-# namespace_id must be any positive integer unique within your Cloudflare account (e.g. 1001, 1002).
-[[ratelimits]]
-name = "RATE_LIMITER_USER_MIN"
-namespace_id = "1001"
-simple = { limit = 10, period = 60 }
-
-[[ratelimits]]
-name = "RATE_LIMITER_IP"
-namespace_id = "1002"
-simple = { limit = 60, period = 60 }
+id = "22c22d5426ce4fd9825e2fedbeae6dd4"

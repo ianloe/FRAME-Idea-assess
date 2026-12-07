@@ -3,7 +3,12 @@ import {
   isLocalDevBypassAllowed,
   verifyAccessJwt,
 } from './lib/access';
-import { RateLimitBinding, enforceRateLimits, isAllowedOrigin } from './lib/security';
+import {
+  RateLimitBinding,
+  createKvRateLimiter,
+  enforceRateLimits,
+  isAllowedOrigin,
+} from './lib/security';
 
 export interface Env {
   OPENROUTER_API_KEY: string;
@@ -145,11 +150,16 @@ export const onRequest: PagesFunction<Env, string, RequestData> = async (context
 
   const clientIp =
     request.headers.get('CF-Connecting-IP') || (devBypass ? '127.0.0.1' : null);
+  const userMinLimiter =
+    env.RATE_LIMITER_USER_MIN ?? (env.BUDGET_KV ? createKvRateLimiter(env.BUDGET_KV, 10, 60) : undefined);
+  const ipLimiter =
+    env.RATE_LIMITER_IP ?? (env.BUDGET_KV ? createKvRateLimiter(env.BUDGET_KV, 60, 60) : undefined);
+
   const rateCheck = await enforceRateLimits({
     rateLimitKey,
     clientIp,
-    userMinLimiter: env.RATE_LIMITER_USER_MIN,
-    ipLimiter: env.RATE_LIMITER_IP,
+    userMinLimiter,
+    ipLimiter,
     isLocalDev: devBypass,
   });
   if (!rateCheck.ok) {

@@ -2,6 +2,30 @@ export interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+/**
+ * KV-backed per-window rate limiter for Cloudflare Pages Functions
+ * (Pages wrangler.toml does not support [[ratelimits]] bindings).
+ */
+export function createKvRateLimiter(
+  kv: Pick<KVNamespace, 'get' | 'put'>,
+  maxRequests: number,
+  windowSec: number = 60
+): RateLimitBinding {
+  return {
+    async limit({ key }: { key: string }): Promise<{ success: boolean }> {
+      const bucket = Math.floor(Date.now() / (windowSec * 1000));
+      const kvKey = `rl:${windowSec}:${bucket}:${key}`;
+      const raw = await kv.get(kvKey);
+      const count = raw ? Number(raw) || 0 : 0;
+      if (count >= maxRequests) {
+        return { success: false };
+      }
+      await kv.put(kvKey, String(count + 1), { expirationTtl: Math.max(60, windowSec * 2) });
+      return { success: true };
+    },
+  };
+}
+
 export function parseAllowedOrigins(allowedOriginsEnv?: string): string[] {
   if (!allowedOriginsEnv) return [];
   return allowedOriginsEnv
