@@ -27,7 +27,7 @@ A stateless, privacy-first web application and PWA that assesses AI ideas and bu
 ## Local Development
 
 ### Prerequisites
-- Node.js 20+ and npm
+- Node.js 24+ and npm
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/) (for testing Pages Functions locally)
 - An [OpenRouter](https://openrouter.ai/) API key
 
