@@ -11,12 +11,12 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.functions.json --noEmit"
   },
   "dependencies": {
-    "jspdf": "3.0.1",
-    "mammoth": "1.9.0",
+    "jspdf": "4.2.1",
+    "mammoth": "1.13.1",
     "pdfjs-dist": "4.10.38",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "zod": "3.24.2"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20250224.0",
@@ -26,7 +26,7 @@
     "@vitejs/plugin-react": "4.3.4",
     "tailwindcss": "4.0.9",
     "typescript": "5.7.3",
-    "vite": "6.2.0",
-    "vitest": "3.0.7"
+    "vite": "6.4.6",
+    "vitest": "5.1.2"
   }
 }
