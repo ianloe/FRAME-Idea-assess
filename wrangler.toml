@@ -3,7 +3,7 @@ compatibility_date = "2025-02-01"
 pages_build_output_dir = "dist"
 
 [vars]
-OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+OPENROUTER_MODEL = "upstage/solar-mini-4-5"
 ALLOWED_ORIGINS = "https://frame-idea-assesor.ianloehome.net,https://frame-idea-assess.pages.dev"
 APP_ORIGIN = "https://frame-idea-assesor.ianloehome.net"
 DAILY_CALLS_PER_USER = "100"

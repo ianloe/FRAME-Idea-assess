@@ -44,7 +44,7 @@ cp .dev.vars.example .dev.vars
 Edit `.dev.vars`:
 ```ini
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
-OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free
+OPENROUTER_MODEL=upstage/solar-mini-4-5
 ```
 
 ### 3. Run locally
@@ -105,7 +105,7 @@ Cloudflare Access is **required** in production. Every `/api/*` endpoint verifie
 | Variable / Binding | Purpose | Default / Example |
 |---|---|---|
 | `OPENROUTER_API_KEY` | OpenRouter API secret (Cloudflare Secret) | — |
-| `OPENROUTER_MODEL` | Model identifier | `nvidia/nemotron-3.5-super-vl:free` |
+| `OPENROUTER_MODEL` | Model identifier | `upstage/solar-mini-4-5` |
 | `CF_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain | `team.cloudflareaccess.com` |
 | `CF_ACCESS_AUD` | Cloudflare Access application AUD tag | — |
 | `ALLOWED_ORIGINS` | Comma-separated allowed origins for CORS/CSRF | `https://your-domain.com` |

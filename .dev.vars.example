@@ -1,7 +1,7 @@
 # Copy this file to .dev.vars for local Cloudflare Pages Functions development.
 # NEVER commit .dev.vars or real API keys to git.
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
-OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free
+OPENROUTER_MODEL=upstage/solar-mini-4-5
 
 # Cloudflare Access JWT verification (required in production)
 CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com

@@ -10,7 +10,7 @@ import {
 } from './budget';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
+const DEFAULT_MODEL = 'upstage/solar-mini-4-5';
 const UPSTREAM_TOTAL_TIMEOUT_MS = 22_000;
 const MIN_RETRY_BUDGET_MS = 4_000;
 
