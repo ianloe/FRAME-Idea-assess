@@ -11,7 +11,8 @@ import {
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_TOTAL_TIMEOUT_MS = 24_000;
+const MIN_RETRY_BUDGET_MS = 4_000;
 
 const fallbackMemoryStore = new MemoryBudgetStore();
 
@@ -63,6 +64,7 @@ async function fetchCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   temperature: number,
   maxTokens: number,
+  timeoutMs: number,
   referer?: string
 ): Promise<{ content: string; finishReason?: string }> {
   const headers: Record<string, string> = {
@@ -79,7 +81,7 @@ async function fetchCompletion(
     res = await fetch(OPENROUTER_URL, {
       method: 'POST',
       headers,
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
       body: JSON.stringify({
         model,
         temperature,
@@ -185,12 +187,14 @@ export async function callOpenRouterJson<T extends z.ZodTypeAny>({
     { role: 'user', content: userPrompt },
   ];
 
+  const deadline = Date.now() + UPSTREAM_TOTAL_TIMEOUT_MS;
   const firstAttempt = await fetchCompletion(
     apiKey,
     model,
     messages,
     temperature,
     maxTokens,
+    UPSTREAM_TOTAL_TIMEOUT_MS,
     referer
   );
   const firstValidation = validateJsonString(firstAttempt.content, schema);
@@ -203,6 +207,14 @@ export async function callOpenRouterJson<T extends z.ZodTypeAny>({
     throw new OpenRouterError(
       `AI returned incomplete or invalid JSON (${firstValidation.error}). Please try again.`,
       502
+    );
+  }
+
+  const remainingMs = deadline - Date.now();
+  if (remainingMs < MIN_RETRY_BUDGET_MS) {
+    throw new OpenRouterError(
+      `AI response did not match schema (${firstValidation.error}) and insufficient time remained for retry. Please try again or switch to a faster model.`,
+      504
     );
   }
 
@@ -228,6 +240,7 @@ export async function callOpenRouterJson<T extends z.ZodTypeAny>({
     repairMessages,
     0,
     repairMaxTokens,
+    remainingMs,
     referer
   );
   const secondValidation = validateJsonString(secondAttempt.content, schema);
