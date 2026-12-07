@@ -11,7 +11,7 @@ import {
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
-const UPSTREAM_TIMEOUT_MS = 45_000;
+const UPSTREAM_TIMEOUT_MS = 25_000;
 
 const fallbackMemoryStore = new MemoryBudgetStore();
 

@@ -4,6 +4,8 @@ pages_build_output_dir = "dist"
 
 [vars]
 OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+ALLOWED_ORIGINS = "https://frame-idea-assesor.ianloehome.net,https://frame-idea-assess.pages.dev"
+APP_ORIGIN = "https://frame-idea-assesor.ianloehome.net"
 DAILY_CALLS_PER_USER = "100"
 DAILY_CALLS_GLOBAL = "500"
 HOURLY_CALLS_PER_USER = "60"

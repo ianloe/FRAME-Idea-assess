@@ -172,7 +172,15 @@ export const onRequest: PagesFunction<Env, string, RequestData> = async (context
     );
   }
 
-  const response = await next();
+  let response: Response;
+  try {
+    response = await next();
+  } catch {
+    return Response.json(
+      { error: 'Unexpected server error processing request.' },
+      { status: 500 }
+    );
+  }
   const elapsedMs = Date.now() - start;
   const userHash = await hashIdentifier(subjectLabel, env.LOG_SALT || 'frame-default-salt');
 
