@@ -57,6 +57,7 @@ export async function postJson<TResponse, TBody = unknown>(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        redirect: 'manual',
         signal: timeoutController.signal,
       });
     } catch (err) {
@@ -71,8 +72,13 @@ export async function postJson<TResponse, TBody = unknown>(
       );
     }
 
-    if (response.redirected || response.status === 401 || response.status === 403) {
-      throw new SessionExpiredError(undefined, response.status);
+    if (
+      response.type === 'opaqueredirect' ||
+      response.redirected ||
+      response.status === 401 ||
+      response.status === 403
+    ) {
+      throw new SessionExpiredError(undefined, response.status || 401);
     }
 
     if (!isJsonMediaType(response.headers.get('Content-Type'))) {
