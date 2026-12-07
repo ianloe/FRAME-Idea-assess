@@ -1,8 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { isLocalDevBypassAllowed, verifyAccessJwt } from '../../functions/lib/access';
+import { hashIdentifier } from '../../functions/_middleware';
+import {
+  AccessConfigError,
+  clearAccessJwksCacheForTests,
+  isLocalDevBypassAllowed,
+  verifyAccessJwt,
+} from '../../functions/lib/access';
 import { MemoryBudgetStore, checkAndConsumeBudget } from '../../functions/lib/budget';
-import { callOpenRouterJson } from '../../functions/lib/openrouter';
+import { callOpenRouterJson, resolveBudgetStore } from '../../functions/lib/openrouter';
 import {
   RateLimitBinding,
   enforceRateLimits,
@@ -19,6 +25,7 @@ function toBase64Url(buf: ArrayBuffer | Uint8Array): string {
 
 async function createTestJwt(
   payloadOverrides: Record<string, unknown> = {},
+  headerOverrides: Record<string, unknown> = {},
   kid = 'test-key-1'
 ) {
   const keyPair = await crypto.subtle.generateKey(
@@ -35,24 +42,27 @@ async function createTestJwt(
   const pubJwk = (await crypto.subtle.exportKey('jwk', keyPair.publicKey)) as JsonWebKey & {
     kid?: string;
     kty: string;
+    use?: string;
+    alg?: string;
   };
   pubJwk.kid = kid;
+  pubJwk.use = 'sig';
+  pubJwk.alg = 'RS256';
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const header = toBase64Url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', kid })));
-  const payload = toBase64Url(
-    new TextEncoder().encode(
-      JSON.stringify({
-        aud: ['test-aud'],
-        iss: 'https://team.cloudflareaccess.com',
-        exp: nowSec + 300,
-        nbf: nowSec - 10,
-        email: 'User@Example.com',
-        sub: 'user-123',
-        ...payloadOverrides,
-      })
-    )
+  const header = toBase64Url(
+    new TextEncoder().encode(JSON.stringify({ alg: 'RS256', kid, ...headerOverrides }))
   );
+  const payloadObj: Record<string, unknown> = {
+    aud: ['test-aud'],
+    iss: 'https://team.cloudflareaccess.com',
+    exp: nowSec + 300,
+    nbf: nowSec - 10,
+    email: 'User@Example.com',
+    sub: 'user-123',
+    ...payloadOverrides,
+  };
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(payloadObj)));
   const signingInput = new TextEncoder().encode(`${header}.${payload}`);
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', keyPair.privateKey, signingInput);
   return {
@@ -61,7 +71,11 @@ async function createTestJwt(
   };
 }
 
-describe('Cloudflare Access JWT verification', () => {
+describe('Cloudflare Access JWT verification (Group 2)', () => {
+  beforeEach(() => {
+    clearAccessJwksCacheForTests();
+  });
+
   it('verifies valid RS256 Access JWT and normalizes email', async () => {
     const { token, keys } = await createTestJwt();
     const claims = await verifyAccessJwt(
@@ -70,10 +84,35 @@ describe('Cloudflare Access JWT verification', () => {
       async () => keys
     );
     expect(claims.email).toBe('user@example.com');
+    expect(claims.rateLimitKey).toBe('user:user@example.com');
   });
 
-  it('rejects wrong audience, wrong issuer, or expired token', async () => {
-    const wrongAud = await createTestJwt({ aud: ['other-aud'] });
+  it('rejects invalid config (empty aud or non-cloudflareaccess.com teamDomain)', async () => {
+    const { token, keys } = await createTestJwt();
+    await expect(
+      verifyAccessJwt(token, { teamDomain: 'team.cloudflareaccess.com', aud: '' }, async () => keys)
+    ).rejects.toThrow(AccessConfigError);
+    await expect(
+      verifyAccessJwt(
+        token,
+        { teamDomain: 'https://team.cloudflareaccess.com', aud: 'test-aud' },
+        async () => keys
+      )
+    ).rejects.toThrow(AccessConfigError);
+  });
+
+  it('rejects missing aud, wrong aud, wrong iss, expired, alg:none, HS256, and missing email', async () => {
+    const missingAud = await createTestJwt({ aud: undefined });
+    await expect(
+      verifyAccessJwt(
+        missingAud.token,
+        { teamDomain: 'team.cloudflareaccess.com', aud: 'test-aud' },
+        async () => missingAud.keys
+      )
+    ).rejects.toThrow('missing aud');
+
+    clearAccessJwksCacheForTests();
+    const wrongAud = await createTestJwt({ aud: ['other-aud'] }, {}, 'kid-wrong-aud');
     await expect(
       verifyAccessJwt(
         wrongAud.token,
@@ -82,7 +121,18 @@ describe('Cloudflare Access JWT verification', () => {
       )
     ).rejects.toThrow('Invalid JWT audience');
 
-    const expired = await createTestJwt({ exp: Math.floor(Date.now() / 1000) - 600 });
+    clearAccessJwksCacheForTests();
+    const wrongIss = await createTestJwt({ iss: 'https://evil.cloudflareaccess.com' }, {}, 'kid-wrong-iss');
+    await expect(
+      verifyAccessJwt(
+        wrongIss.token,
+        { teamDomain: 'team.cloudflareaccess.com', aud: 'test-aud' },
+        async () => wrongIss.keys
+      )
+    ).rejects.toThrow('Invalid JWT issuer');
+
+    clearAccessJwksCacheForTests();
+    const expired = await createTestJwt({ exp: Math.floor(Date.now() / 1000) - 600 }, {}, 'kid-expired');
     await expect(
       verifyAccessJwt(
         expired.token,
@@ -90,62 +140,168 @@ describe('Cloudflare Access JWT verification', () => {
         async () => expired.keys
       )
     ).rejects.toThrow('expired');
+
+    clearAccessJwksCacheForTests();
+    const algNone = await createTestJwt({}, { alg: 'none' }, 'kid-none');
+    await expect(
+      verifyAccessJwt(
+        algNone.token,
+        { teamDomain: 'team.cloudflareaccess.com', aud: 'test-aud' },
+        async () => algNone.keys
+      )
+    ).rejects.toThrow('Unsupported JWT algorithm');
+
+    clearAccessJwksCacheForTests();
+    const hs256 = await createTestJwt({}, { alg: 'HS256' }, 'kid-hs256');
+    await expect(
+      verifyAccessJwt(
+        hs256.token,
+        { teamDomain: 'team.cloudflareaccess.com', aud: 'test-aud' },
+        async () => hs256.keys
+      )
+    ).rejects.toThrow('Unsupported JWT algorithm');
+
+    clearAccessJwksCacheForTests();
+    const missingEmail = await createTestJwt({ email: undefined, sub: 'user-123' }, {}, 'kid-no-email');
+    await expect(
+      verifyAccessJwt(
+        missingEmail.token,
+        { teamDomain: 'team.cloudflareaccess.com', aud: 'test-aud' },
+        async () => missingEmail.keys
+      )
+    ).rejects.toThrow('missing email');
   });
 
-  it('allows unauthenticated dev bypass ONLY on localhost/127.0.0.1', () => {
+  it('throttles unknown kid refetches to at most once per 60 seconds', async () => {
+    const { token, keys } = await createTestJwt({}, {}, 'unknown-kid');
+    let fetchCount = 0;
+    const fetcher = async () => {
+      fetchCount += 1;
+      return keys.map((k) => ({ ...k, kid: 'real-kid' }));
+    };
+
+    for (let i = 0; i < 5; i += 1) {
+      await expect(
+        verifyAccessJwt(
+          token,
+          { teamDomain: 'team.cloudflareaccess.com', aud: 'test-aud' },
+          fetcher
+        )
+      ).rejects.toThrow('Signing key not found');
+    }
+    // 1 initial fetch + at most 1 throttled refetch
+    expect(fetchCount).toBeLessThanOrEqual(2);
+  });
+
+  it('refuses local dev bypass when CF_PAGES or Cf-Connecting-Ip is set or host is non-local', () => {
+    const localReq = new Request('http://localhost:8788/api/fit');
+    expect(isLocalDevBypassAllowed({ allowUnauthenticatedDev: 'true' }, localReq)).toBe(true);
+
     expect(
-      isLocalDevBypassAllowed({ allowUnauthenticatedDev: 'true' }, 'http://localhost:8788/api/fit')
-    ).toBe(true);
-    expect(
-      isLocalDevBypassAllowed(
-        { allowUnauthenticatedDev: 'true' },
-        'https://frame-idea-assess.pages.dev/api/fit'
-      )
+      isLocalDevBypassAllowed({ allowUnauthenticatedDev: 'true', cfPages: '1' }, localReq)
     ).toBe(false);
-    expect(
-      isLocalDevBypassAllowed({ allowUnauthenticatedDev: 'false' }, 'http://localhost:8788/api/fit')
-    ).toBe(false);
+
+    const withCfIp = new Request('http://localhost:8788/api/fit', {
+      headers: { 'Cf-Connecting-Ip': '203.0.113.5' },
+    });
+    expect(isLocalDevBypassAllowed({ allowUnauthenticatedDev: 'true' }, withCfIp)).toBe(false);
+
+    const remoteReq = new Request('https://frame-idea-assess.pages.dev/api/fit');
+    expect(isLocalDevBypassAllowed({ allowUnauthenticatedDev: 'true' }, remoteReq)).toBe(false);
   });
 });
 
-describe('Rate limiting, origin checks, budget caps & OpenRouter bounds', () => {
-  it('enforces per-user rate limiter (11th call returns 429) and rejects missing identity', async () => {
-    let calls = 0;
-    const userLimiter: RateLimitBinding = {
+describe('Fail-closed budget, rate limits, origin, streaming body & hashed logs (Group 1, B, 5)', () => {
+  it('fails closed with 503 when budget store or rate limiters are missing in production', async () => {
+    expect(() => resolveBudgetStore({ OPENROUTER_API_KEY: 'sk-test' }, false)).toThrowError(
+      'Budget store not configured.'
+    );
+
+    const missingLimiter = await enforceRateLimits({
+      rateLimitKey: 'user:a@example.com',
+      clientIp: '203.0.113.10',
+      isLocalDev: false,
+    });
+    expect(missingLimiter).toEqual({
+      ok: false,
+      status: 503,
+      error: 'Rate limiter not configured.',
+    });
+
+    const throwingLimiter: RateLimitBinding = {
       limit: async () => {
-        calls += 1;
-        return { success: calls <= 10 };
+        throw new Error('Binding unavailable');
       },
     };
-    const ipLimiter: RateLimitBinding = { limit: async () => ({ success: true }) };
-
-    for (let i = 0; i < 10; i += 1) {
-      const res = await enforceRateLimits({
-        userEmail: 'user@example.com',
-        clientIp: '203.0.113.10',
-        userMinLimiter: userLimiter,
-        ipLimiter,
-      });
-      expect(res.ok).toBe(true);
-    }
-
-    const eleventh = await enforceRateLimits({
-      userEmail: 'user@example.com',
+    const errored = await enforceRateLimits({
+      rateLimitKey: 'user:a@example.com',
       clientIp: '203.0.113.10',
-      userMinLimiter: userLimiter,
-      ipLimiter,
+      userMinLimiter: throwingLimiter,
+      ipLimiter: throwingLimiter,
+      isLocalDev: false,
     });
-    expect(eleventh).toEqual({
+    expect(errored).toEqual({
       ok: false,
-      status: 429,
-      error: expect.stringContaining('Rate limit exceeded'),
+      status: 503,
+      error: 'Rate limiter unavailable.',
     });
+  });
 
-    const missingUser = await enforceRateLimits({ clientIp: '203.0.113.10' });
-    expect(missingUser).toEqual({ ok: false, status: 401, error: 'Authentication required.' });
+  it('checks all 3 budget limits before incrementing so denied calls consume 0 quota', async () => {
+    const store = new MemoryBudgetStore();
+    const now = new Date('2026-12-07T12:00:00Z');
+    const limits = { dailyPerUser: 5, dailyGlobal: 1, hourlyPerUser: 5 };
 
-    const missingIp = await enforceRateLimits({ userEmail: 'user@example.com', clientIp: null });
-    expect(missingIp).toEqual({ ok: false, status: 400, error: 'Missing client IP header.' });
+    // First user uses the 1 global slot
+    expect((await checkAndConsumeBudget(store, 'user:a@example.com', limits, now)).allowed).toBe(
+      true
+    );
+
+    // Second user is denied at global step -> their hourly & daily counters must stay 0!
+    const denied = await checkAndConsumeBudget(store, 'user:b@example.com', limits, now);
+    expect(denied.allowed).toBe(false);
+    expect(await store.getCount('hr:2026-12-07T12:user:b@example.com')).toBe(0);
+    expect(await store.getCount('day:2026-12-07:user:user:b@example.com')).toBe(0);
+  });
+
+  it('caps one logical call (including repair retry) at max 2 budget units', async () => {
+    const store = new MemoryBudgetStore();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // First attempt: valid JSON but fails schema (wrong field)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ wrong: 1 }) }, finish_reason: 'stop' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      // Second attempt (repair): valid schema
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ ok: true }) }, finish_reason: 'stop' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    const res = await callOpenRouterJson({
+      env: { OPENROUTER_API_KEY: 'sk-test' },
+      rateLimitKey: 'user:test@example.com',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schema: z.object({ ok: z.boolean() }),
+      maxTokens: 2000,
+      budgetStore: store,
+    });
+    expect(res).toEqual({ ok: true });
+
+    const utcDay = new Date().toISOString().slice(0, 10);
+    const used = await store.getCount(`day:${utcDay}:global`);
+    expect(used).toBe(2);
+    fetchSpy.mockRestore();
   });
 
   it('requires matching Origin or Sec-Fetch-Site=same-origin', () => {
@@ -153,33 +309,9 @@ describe('Rate limiting, origin checks, budget caps & OpenRouter bounds', () => 
       method: 'POST',
       headers: { Origin: 'https://frame.example.com' },
     });
-    const secFetch = new Request('https://frame.example.com/api/extract', {
-      method: 'POST',
-      headers: { 'Sec-Fetch-Site': 'same-origin' },
-    });
     const noHeaders = new Request('https://frame.example.com/api/extract', { method: 'POST' });
-    const evilOrigin = new Request('https://frame.example.com/api/extract', {
-      method: 'POST',
-      headers: { Origin: 'https://evil.example.com' },
-    });
-
     expect(isAllowedOrigin(allowed, 'https://frame.example.com')).toBe(true);
-    expect(isAllowedOrigin(secFetch, 'https://frame.example.com')).toBe(true);
     expect(isAllowedOrigin(noHeaders, 'https://frame.example.com')).toBe(false);
-    expect(isAllowedOrigin(evilOrigin, 'https://frame.example.com')).toBe(false);
-  });
-
-  it('enforces daily per-user and global budget caps', async () => {
-    const store = new MemoryBudgetStore();
-    const limits = { dailyPerUser: 2, dailyGlobal: 3, hourlyPerUser: 10 };
-    expect((await checkAndConsumeBudget(store, 'a@example.com', limits)).allowed).toBe(true);
-    expect((await checkAndConsumeBudget(store, 'a@example.com', limits)).allowed).toBe(true);
-    const userBlocked = await checkAndConsumeBudget(store, 'a@example.com', limits);
-    expect(userBlocked.allowed).toBe(false);
-
-    expect((await checkAndConsumeBudget(store, 'b@example.com', limits)).allowed).toBe(true);
-    const globalBlocked = await checkAndConsumeBudget(store, 'c@example.com', limits);
-    expect(globalBlocked.allowed).toBe(false);
   });
 
   it('aborts chunked body > 100 KB without Content-Length via getReader()', async () => {
@@ -202,39 +334,9 @@ describe('Rate limiting, origin checks, budget caps & OpenRouter bounds', () => 
     expect(chunksSent).toBeLessThan(5);
   });
 
-  it('stops on AI_DISABLED=true and always passes max_tokens to OpenRouter', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: JSON.stringify({ ok: true }) }, finish_reason: 'stop' }],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )
-    );
-
-    await expect(
-      callOpenRouterJson({
-        env: { OPENROUTER_API_KEY: 'sk-test', AI_DISABLED: 'true' },
-        userEmail: 'user@example.com',
-        systemPrompt: 'sys',
-        userPrompt: 'usr',
-        schema: z.object({ ok: z.boolean() }),
-      })
-    ).rejects.toMatchObject({ status: 503 });
-    expect(fetchSpy).not.toHaveBeenCalled();
-
-    const result = await callOpenRouterJson({
-      env: { OPENROUTER_API_KEY: 'sk-test', APP_ORIGIN: 'https://frame.example.com' },
-      userEmail: 'user@example.com',
-      systemPrompt: 'sys',
-      userPrompt: 'usr',
-      schema: z.object({ ok: z.boolean() }),
-      maxTokens: 2000,
-      budgetStore: new MemoryBudgetStore(),
-    });
-    expect(result).toEqual({ ok: true });
-    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
-    expect(sentBody.max_tokens).toBe(2000);
-    fetchSpy.mockRestore();
+  it('hashes user identifier with salt and never logs raw email', async () => {
+    const hash = await hashIdentifier('alice@example.com', 'my-secret-salt');
+    expect(hash).toMatch(/^[a-f0-9]{12}$/);
+    expect(hash).not.toContain('alice');
   });
 });

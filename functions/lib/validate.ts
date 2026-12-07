@@ -31,7 +31,11 @@ export async function readBodyWithLimit(
     if (value) {
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
-        await reader.cancel();
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore stream cancel errors on abort
+        }
         throw new PayloadTooLargeError();
       }
       chunks.push(value);

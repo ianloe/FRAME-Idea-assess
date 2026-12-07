@@ -37,8 +37,8 @@ export function PrivacyPage({ onBack }: PrivacyPageProps) {
         </p>
         <p>
           <strong>No request/response logging:</strong> Our API functions log only HTTP status codes,
-          authenticated user identifier, and timings — never your prompt text, uploaded file
-          contents, or model outputs.
+          a salted SHA-256 hashed user identifier (never your email address), and timings — never
+          your prompt text, uploaded file contents, or model outputs.
         </p>
         <p>
           <strong>No analytics or trackers:</strong> This application uses zero third-party

@@ -10,11 +10,6 @@ export function parseAllowedOrigins(allowedOriginsEnv?: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * Tightened origin check for state-changing /api/* POST requests.
- * Requires either an Origin matching ALLOWED_ORIGINS (or site origin)
- * OR Sec-Fetch-Site === 'same-origin'.
- */
 export function isAllowedOrigin(request: Request, allowedOriginsEnv?: string): boolean {
   const siteOrigin = new URL(request.url).origin;
   const configured = parseAllowedOrigins(allowedOriginsEnv);
@@ -31,45 +26,63 @@ export function isAllowedOrigin(request: Request, allowedOriginsEnv?: string): b
 }
 
 export interface RateLimitCheckInput {
-  userEmail?: string;
+  rateLimitKey?: string;
   clientIp?: string | null;
   userMinLimiter?: RateLimitBinding;
   ipLimiter?: RateLimitBinding;
+  isLocalDev?: boolean;
 }
 
 export async function enforceRateLimits({
-  userEmail,
+  rateLimitKey,
   clientIp,
   userMinLimiter,
   ipLimiter,
+  isLocalDev = false,
 }: RateLimitCheckInput): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  if (!userEmail) {
+  if (!rateLimitKey) {
     return { ok: false, status: 401, error: 'Authentication required.' };
   }
   if (!clientIp) {
     return { ok: false, status: 400, error: 'Missing client IP header.' };
   }
 
-  if (userMinLimiter) {
-    const userRes = await userMinLimiter.limit({ key: `user:${userEmail}` });
-    if (!userRes.success) {
-      return {
-        ok: false,
-        status: 429,
-        error: 'Rate limit exceeded (max 10 AI calls per minute). Please wait 60 seconds.',
-      };
-    }
+  if (!isLocalDev && (!userMinLimiter || !ipLimiter)) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Rate limiter not configured.',
+    };
   }
 
-  if (ipLimiter) {
-    const ipRes = await ipLimiter.limit({ key: `ip:${clientIp}` });
-    if (!ipRes.success) {
-      return {
-        ok: false,
-        status: 429,
-        error: 'IP rate limit exceeded. Please wait 60 seconds and try again.',
-      };
+  try {
+    if (userMinLimiter) {
+      const userRes = await userMinLimiter.limit({ key: rateLimitKey });
+      if (!userRes.success) {
+        return {
+          ok: false,
+          status: 429,
+          error: 'Rate limit exceeded (max 10 AI calls per minute). Please wait 60 seconds.',
+        };
+      }
     }
+
+    if (ipLimiter) {
+      const ipRes = await ipLimiter.limit({ key: `ip:${clientIp}` });
+      if (!ipRes.success) {
+        return {
+          ok: false,
+          status: 429,
+          error: 'IP rate limit exceeded. Please wait 60 seconds and try again.',
+        };
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Rate limiter unavailable.',
+    };
   }
 
   return { ok: true };

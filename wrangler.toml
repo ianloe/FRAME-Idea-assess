@@ -9,7 +9,16 @@ DAILY_CALLS_GLOBAL = "500"
 HOURLY_CALLS_PER_USER = "60"
 AI_DISABLED = "false"
 
-# Cloudflare Workers Rate Limiting bindings (configure namespace IDs in Cloudflare dashboard)
+# Shared budget store (REQUIRED in production; fails closed with 503 if missing).
+# Create with: npx wrangler kv namespace create BUDGET_KV
+# Replace the placeholder id below with your generated KV namespace id.
+# Note: KV is eventually consistent (best effort); set a hard credit limit on your OpenRouter key.
+[[kv_namespaces]]
+binding = "BUDGET_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Cloudflare Workers Rate Limiting bindings (REQUIRED in production; fails closed with 503 if missing).
+# namespace_id must be any positive integer unique within your Cloudflare account (e.g. 1001, 1002).
 [[ratelimits]]
 name = "RATE_LIMITER_USER_MIN"
 namespace_id = "1001"
@@ -19,6 +28,3 @@ simple = { limit = 10, period = 60 }
 name = "RATE_LIMITER_IP"
 namespace_id = "1002"
 simple = { limit = 60, period = 60 }
-
-# Optional: bind a KV namespace ("BUDGET_KV") or Durable Object ("BUDGET_DO")
-# in the Cloudflare Pages dashboard for shared daily/hourly spend counters across isolates.

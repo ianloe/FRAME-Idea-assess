@@ -17,15 +17,61 @@ function isCacheableStaticPath(pathname) {
 }
 
 function isHtmlResponse(response) {
-  const ct = response.headers.get('content-type') || '';
-  return ct.toLowerCase().includes('text/html');
+  const ct = (response.headers.get('content-type') || '').toLowerCase();
+  return ct.includes('text/html');
+}
+
+function contentTypeMatchesShellPath(pathname, response) {
+  const ct = (response.headers.get('content-type') || '').toLowerCase();
+  if (pathname === '/' || pathname === '/index.html') {
+    return ct.includes('text/html');
+  }
+  if (pathname === '/manifest.webmanifest') {
+    return ct.includes('json') || ct.includes('manifest');
+  }
+  if (pathname.startsWith('/icons/')) {
+    return ct.startsWith('image/');
+  }
+  return !ct.includes('text/html');
+}
+
+async function isAccessLoginResponse(response) {
+  if (response.url && response.url.toLowerCase().includes('cloudflareaccess.com')) {
+    return true;
+  }
+  if (!isHtmlResponse(response)) return false;
+  try {
+    const body = await response.clone().text();
+    const lower = body.toLowerCase();
+    return (
+      lower.includes('cloudflareaccess.com') ||
+      lower.includes('cdn-cgi/access') ||
+      lower.includes('cf-access')
+    );
+  } catch {
+    return true;
+  }
 }
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then(async (cache) => {
+        await Promise.all(
+          APP_SHELL.map(async (path) => {
+            try {
+              const res = await fetch(path, { cache: 'no-cache' });
+              if (!res.ok || res.redirected) return;
+              if (!contentTypeMatchesShellPath(path, res)) return;
+              if (isHtmlResponse(res) && (await isAccessLoginResponse(res))) return;
+              await cache.put(path, res);
+            } catch {
+              // Skip individual shell item if offline or blocked during install
+            }
+          })
+        );
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -54,8 +100,13 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
-        .then((response) => {
-          if (response.ok && !response.redirected && isHtmlResponse(response)) {
+        .then(async (response) => {
+          if (
+            response.ok &&
+            !response.redirected &&
+            isHtmlResponse(response) &&
+            !(await isAccessLoginResponse(response))
+          ) {
             const copy = response.clone();
             event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)));
           }
@@ -69,10 +120,15 @@ self.addEventListener('fetch', (event) => {
   if (!isCacheableStaticPath(url.pathname)) return;
 
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(url.pathname).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((response) => {
-        if (response.ok && !response.redirected && response.type === 'basic') {
+        if (
+          response.ok &&
+          !response.redirected &&
+          response.type === 'basic' &&
+          !isHtmlResponse(response)
+        ) {
           const copy = response.clone();
           event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, copy)));
         }

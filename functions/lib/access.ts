@@ -2,6 +2,14 @@ export interface AccessConfig {
   teamDomain?: string;
   aud?: string;
   allowUnauthenticatedDev?: string;
+  cfPages?: string;
+}
+
+export class AccessConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AccessConfigError';
+  }
 }
 
 interface JwkKey {
@@ -16,15 +24,39 @@ interface JwkKey {
 interface JwksCacheEntry {
   keys: JwkKey[];
   expiresAt: number;
-  fetchedAt: number;
+  lastRefetchAt: number;
 }
 
 const JWKS_TTL_MS = 60 * 60 * 1000; // 1 hour
+const REFETCH_COOLDOWN_MS = 60 * 1000; // 60 seconds throttle on unknown kid
 const CLOCK_SKEW_SEC = 60;
+const TEAM_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)*\.cloudflareaccess\.com$/i;
+
 const jwksCache = new Map<string, JwksCacheEntry>();
+const inFlightFetch = new Map<string, Promise<JwkKey[]>>();
+
+export function validateAccessConfig(config: {
+  teamDomain?: string;
+  aud?: string;
+}): { teamDomain: string; aud: string } {
+  const aud = (config.aud ?? '').trim();
+  const teamDomain = (config.teamDomain ?? '').trim().toLowerCase();
+
+  if (!aud) {
+    throw new AccessConfigError('CF_ACCESS_AUD is missing or empty.');
+  }
+  if (!teamDomain || !TEAM_DOMAIN_RE.test(teamDomain)) {
+    throw new AccessConfigError(
+      'CF_ACCESS_TEAM_DOMAIN must be a bare hostname ending in .cloudflareaccess.com.'
+    );
+  }
+
+  return { teamDomain, aud };
+}
 
 function base64UrlToUint8Array(input: string): Uint8Array {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
+  const padded =
+    input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -39,23 +71,23 @@ function decodeJwtPart<T>(part: string): T {
   return JSON.parse(json) as T;
 }
 
-export function isLocalDevBypassAllowed(config: AccessConfig, requestUrl: string): boolean {
+/**
+ * Local dev bypass is refused whenever CF_PAGES is set, Cf-Connecting-Ip header
+ * is present, or the request host is not localhost / 127.0.0.1.
+ */
+export function isLocalDevBypassAllowed(config: AccessConfig, request: Request): boolean {
   if (config.allowUnauthenticatedDev !== 'true') return false;
+  if (config.cfPages) return false;
+  if (request.headers.get('Cf-Connecting-Ip')) return false;
   try {
-    const hostname = new URL(requestUrl).hostname.toLowerCase();
+    const hostname = new URL(request.url).hostname.toLowerCase();
     return hostname === 'localhost' || hostname === '127.0.0.1';
   } catch {
     return false;
   }
 }
 
-async function fetchJwks(teamDomain: string, forceRefresh = false): Promise<JwkKey[]> {
-  const now = Date.now();
-  const cached = jwksCache.get(teamDomain);
-  if (!forceRefresh && cached && cached.expiresAt > now) {
-    return cached.keys;
-  }
-
+async function fetchJwksFromNetwork(teamDomain: string): Promise<JwkKey[]> {
   const certsUrl = `https://${teamDomain}/cdn-cgi/access/certs`;
   const res = await fetch(certsUrl, {
     signal: AbortSignal.timeout(10_000),
@@ -69,24 +101,63 @@ async function fetchJwks(teamDomain: string, forceRefresh = false): Promise<JwkK
     throw new Error('Access certs endpoint returned no keys.');
   }
 
-  jwksCache.set(teamDomain, {
-    keys: body.keys,
-    expiresAt: now + JWKS_TTL_MS,
-    fetchedAt: now,
-  });
   return body.keys;
 }
 
+async function getJwks(
+  teamDomain: string,
+  forceRefresh: boolean,
+  fetcher: (td: string) => Promise<JwkKey[]> = fetchJwksFromNetwork
+): Promise<JwkKey[]> {
+  const now = Date.now();
+  const cached = jwksCache.get(teamDomain);
+
+  if (!forceRefresh && cached && cached.expiresAt > now) {
+    return cached.keys;
+  }
+
+  if (forceRefresh && cached && now - cached.lastRefetchAt < REFETCH_COOLDOWN_MS) {
+    return cached.keys;
+  }
+
+  let pending = inFlightFetch.get(teamDomain);
+  if (!pending) {
+    pending = fetcher(teamDomain)
+      .then((keys) => {
+        const fetchedAt = Date.now();
+        jwksCache.set(teamDomain, {
+          keys,
+          expiresAt: fetchedAt + JWKS_TTL_MS,
+          lastRefetchAt: fetchedAt,
+        });
+        return keys;
+      })
+      .finally(() => {
+        inFlightFetch.delete(teamDomain);
+      });
+    inFlightFetch.set(teamDomain, pending);
+  }
+  return pending;
+}
+
+export function clearAccessJwksCacheForTests(): void {
+  jwksCache.clear();
+  inFlightFetch.clear();
+}
+
 export interface VerifiedAccessClaims {
-  email: string;
-  sub: string;
+  email?: string;
+  serviceTokenId?: string;
+  rateLimitKey: string;
+  subjectLabel: string;
 }
 
 export async function verifyAccessJwt(
   token: string,
-  config: { teamDomain: string; aud: string },
-  fetchKeys: (teamDomain: string, force?: boolean) => Promise<JwkKey[]> = fetchJwks
+  rawConfig: { teamDomain?: string; aud?: string },
+  fetcher?: (teamDomain: string) => Promise<JwkKey[]>
 ): Promise<VerifiedAccessClaims> {
+  const config = validateAccessConfig(rawConfig);
   const parts = token.split('.');
   if (parts.length !== 3) {
     throw new Error('Malformed JWT.');
@@ -98,14 +169,22 @@ export async function verifyAccessJwt(
     throw new Error('Unsupported JWT algorithm or missing kid.');
   }
 
-  let keys = await fetchKeys(config.teamDomain, false);
+  const fetchImpl = fetcher ?? fetchJwksFromNetwork;
+  let keys = await getJwks(config.teamDomain, false, fetchImpl);
   let jwk = keys.find((k) => k.kid === header.kid);
   if (!jwk) {
-    keys = await fetchKeys(config.teamDomain, true);
+    keys = await getJwks(config.teamDomain, true, fetchImpl);
     jwk = keys.find((k) => k.kid === header.kid);
   }
+
   if (!jwk || jwk.kty !== 'RSA' || !jwk.n || !jwk.e) {
     throw new Error('Signing key not found.');
+  }
+  if (jwk.use !== undefined && jwk.use !== 'sig') {
+    throw new Error('Signing key has invalid use.');
+  }
+  if (jwk.alg !== undefined && jwk.alg !== 'RS256') {
+    throw new Error('Signing key has invalid alg.');
   }
 
   const cryptoKey = await crypto.subtle.importKey(
@@ -134,6 +213,7 @@ export async function verifyAccessJwt(
     exp?: number;
     nbf?: number;
     email?: string;
+    common_name?: string;
     sub?: string;
   }>(payloadB64);
 
@@ -142,8 +222,11 @@ export async function verifyAccessJwt(
     throw new Error('Invalid JWT issuer.');
   }
 
+  if (payload.aud === undefined || payload.aud === null) {
+    throw new Error('JWT missing aud claim.');
+  }
   const audList = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (!audList.includes(config.aud)) {
+  if (!audList.some((a) => typeof a === 'string' && a === config.aud)) {
     throw new Error('Invalid JWT audience.');
   }
 
@@ -155,13 +238,23 @@ export async function verifyAccessJwt(
     throw new Error('JWT is not yet valid.');
   }
 
-  const email = (payload.email || payload.sub || '').trim().toLowerCase();
-  if (!email) {
-    throw new Error('JWT missing user identity.');
+  if (typeof payload.email === 'string' && payload.email.trim().length > 0) {
+    const email = payload.email.trim().toLowerCase();
+    return {
+      email,
+      rateLimitKey: `user:${email}`,
+      subjectLabel: email,
+    };
   }
 
-  return {
-    email,
-    sub: payload.sub || email,
-  };
+  if (typeof payload.common_name === 'string' && payload.common_name.trim().length > 0) {
+    const svc = payload.common_name.trim().toLowerCase();
+    return {
+      serviceTokenId: svc,
+      rateLimitKey: `svc:${svc}`,
+      subjectLabel: `svc:${svc}`,
+    };
+  }
+
+  throw new Error('JWT missing email claim.');
 }

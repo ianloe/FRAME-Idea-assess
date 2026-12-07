@@ -1,8 +1,4 @@
-import mammoth from 'mammoth';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+import { Unzip, UnzipInflate } from 'fflate';
 
 export const MAX_INPUT_WORDS = 20_000;
 export const MAX_EXTRACTED_CHARS = 150_000;
@@ -57,98 +53,82 @@ export function hasZipMagicBytes(bytes: Uint8Array): boolean {
 }
 
 /**
- * Sums uncompressed sizes declared in the ZIP central directory (or local headers)
- * to reject zip-bomb .docx archives before passing them to mammoth.
+ * Streaming ZIP inflation byte-counter: counts actual decompressed bytes
+ * produced by fflate's UnzipInflate rather than trusting central directory headers.
  */
-export function getZipUncompressedSize(buffer: ArrayBuffer): number {
-  const view = new DataView(buffer);
-  const len = buffer.byteLength;
+export function verifyZipStreamUncompressedLimit(
+  data: Uint8Array,
+  limitBytes: number = MAX_DOCX_UNCOMPRESSED_BYTES
+): number {
+  let totalInflated = 0;
+  let exceeded = false;
 
-  // Locate End of Central Directory record (signature 0x06054b50)
-  const minOffset = Math.max(0, len - 65_557);
-  let eocdOffset = -1;
-  for (let i = len - 22; i >= minOffset; i -= 1) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      eocdOffset = i;
-      break;
-    }
-  }
-
-  if (eocdOffset === -1) {
-    throw new Error('Invalid .docx archive: missing ZIP central directory.');
-  }
-
-  const totalEntries = view.getUint16(eocdOffset + 10, true);
-  const cdOffset = view.getUint32(eocdOffset + 16, true);
-  let cursor = cdOffset;
-  let totalUncompressed = 0;
-
-  for (let idx = 0; idx < totalEntries; idx += 1) {
-    if (cursor + 46 > len || view.getUint32(cursor, true) !== 0x02014b50) {
-      throw new Error('Invalid .docx archive: corrupt ZIP central directory entry.');
-    }
-    const uncompressedSize = view.getUint32(cursor + 24, true);
-    const fileNameLen = view.getUint16(cursor + 28, true);
-    const extraLen = view.getUint16(cursor + 30, true);
-    const commentLen = view.getUint16(cursor + 32, true);
-    totalUncompressed += uncompressedSize;
-    if (totalUncompressed > MAX_DOCX_UNCOMPRESSED_BYTES) {
-      return totalUncompressed;
-    }
-    cursor += 46 + fileNameLen + extraLen + commentLen;
-  }
-
-  return totalUncompressed;
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out.`)), ms);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-async function extractPdfText(arrayBuffer: ArrayBuffer): Promise<{ text: string; charCapped: boolean }> {
-  const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(arrayBuffer),
-    isEvalSupported: false,
+  const unzipper = new Unzip((file) => {
+    file.ondata = (err, chunk) => {
+      if (err) throw err;
+      if (exceeded) return;
+      if (chunk) {
+        totalInflated += chunk.byteLength;
+        if (totalInflated > limitBytes) {
+          exceeded = true;
+          throw new Error(
+            `DOCX archive exceeds the ${Math.round(limitBytes / (1024 * 1024))} MB uncompressed size safety limit.`
+          );
+        }
+      }
+    };
+    file.start();
   });
-  const pdf = await loadingTask.promise;
-  if (pdf.numPages > MAX_PDF_PAGES) {
-    throw new Error(`PDF exceeds the ${MAX_PDF_PAGES}-page limit (found ${pdf.numPages} pages).`);
-  }
+  unzipper.register(UnzipInflate);
 
-  const pages: string[] = [];
-  let totalChars = 0;
-  let charCapped = false;
-
-  for (let i = 1; i <= pdf.numPages; i += 1) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const strings = content.items
-      .map((item) => ('str' in item ? item.str : ''))
-      .filter(Boolean);
-    const pageText = strings.join(' ');
-    pages.push(pageText);
-    totalChars += pageText.length;
-    if (totalChars >= MAX_EXTRACTED_CHARS) {
-      charCapped = true;
-      break;
+  const chunkSize = 64 * 1024;
+  for (let offset = 0; offset < data.byteLength; offset += chunkSize) {
+    unzipper.push(data.subarray(offset, offset + chunkSize), offset + chunkSize >= data.byteLength);
+    if (exceeded) {
+      throw new Error(
+        `DOCX archive exceeds the ${Math.round(limitBytes / (1024 * 1024))} MB uncompressed size safety limit.`
+      );
     }
   }
 
-  const combined = pages.join('\n\n');
-  return {
-    text: combined.slice(0, MAX_EXTRACTED_CHARS),
-    charCapped,
-  };
+  return totalInflated;
+}
+
+function runWorkerParse(
+  kind: 'docx' | 'pdf',
+  buffer: ArrayBuffer,
+  timeoutMs: number = PARSE_TIMEOUT_MS
+): Promise<{ text: string; charCapped: boolean }> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./fileParserWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    const timer = setTimeout(() => {
+      worker.terminate();
+      reject(new Error(`${kind.toUpperCase()} parsing timed out.`));
+    }, timeoutMs);
+
+    worker.onmessage = (
+      event: MessageEvent<{ ok: boolean; text?: string; charCapped?: boolean; error?: string }>
+    ) => {
+      clearTimeout(timer);
+      worker.terminate();
+      if (event.data.ok) {
+        resolve({ text: event.data.text ?? '', charCapped: Boolean(event.data.charCapped) });
+      } else {
+        reject(new Error(event.data.error || `${kind.toUpperCase()} parsing failed.`));
+      }
+    };
+
+    worker.onerror = (err) => {
+      clearTimeout(timer);
+      worker.terminate();
+      reject(new Error(err.message || `${kind.toUpperCase()} worker error.`));
+    };
+
+    worker.postMessage({ kind, buffer }, [buffer]);
+  });
 }
 
 export async function extractDocumentText(file: File): Promise<ParsedDocument> {
@@ -161,7 +141,7 @@ export async function extractDocumentText(file: File): Promise<ParsedDocument> {
   let charCapped = false;
 
   if (ext === 'txt' || ext === 'md' || ext === 'markdown') {
-    const text = await withTimeout(file.text(), PARSE_TIMEOUT_MS, 'Text file parsing');
+    const text = await file.text();
     if (text.includes('\u0000')) {
       throw new Error('Invalid text file: binary bytes detected.');
     }
@@ -172,25 +152,17 @@ export async function extractDocumentText(file: File): Promise<ParsedDocument> {
     if (!hasZipMagicBytes(new Uint8Array(buffer))) {
       throw new Error('Invalid .docx file: magic bytes do not match a ZIP/DOCX archive.');
     }
-    const uncompressed = getZipUncompressedSize(buffer);
-    if (uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES) {
-      throw new Error('DOCX archive exceeds the 50 MB uncompressed size safety limit.');
-    }
-    const result = await withTimeout(
-      mammoth.extractRawText({ arrayBuffer: buffer }),
-      PARSE_TIMEOUT_MS,
-      'DOCX parsing'
-    );
-    charCapped = result.value.length > MAX_EXTRACTED_CHARS;
-    rawText = result.value.slice(0, MAX_EXTRACTED_CHARS);
+    const result = await runWorkerParse('docx', buffer);
+    rawText = result.text;
+    charCapped = result.charCapped;
   } else if (ext === 'pdf') {
     const buffer = await file.arrayBuffer();
     if (!hasPdfMagicBytes(new Uint8Array(buffer))) {
       throw new Error('Invalid .pdf file: magic bytes do not start with %PDF-.');
     }
-    const pdfResult = await withTimeout(extractPdfText(buffer), PARSE_TIMEOUT_MS, 'PDF parsing');
-    rawText = pdfResult.text;
-    charCapped = pdfResult.charCapped;
+    const result = await runWorkerParse('pdf', buffer);
+    rawText = result.text;
+    charCapped = result.charCapped;
   } else {
     throw new Error('Unsupported file type. Please upload a .txt, .md, .docx, or .pdf file.');
   }

@@ -13,7 +13,8 @@ ALLOW_UNAUTHENTICATED_DEV=true
 # Comma-separated allowed origins for CORS & CSRF checks
 ALLOWED_ORIGINS=http://localhost:8788,http://127.0.0.1:8788
 
-# Spend & kill-switch controls
+# Spend, logging & kill-switch controls
+LOG_SALT=replace-with-random-salt-string
 DAILY_CALLS_PER_USER=100
 DAILY_CALLS_GLOBAL=500
 HOURLY_CALLS_PER_USER=60

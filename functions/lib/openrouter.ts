@@ -26,13 +26,14 @@ export class OpenRouterError extends Error {
 
 interface CallOpenRouterOptions<T extends z.ZodTypeAny> {
   env: Env;
-  userEmail: string;
+  rateLimitKey: string;
   systemPrompt: string;
   userPrompt: string;
   schema: T;
   temperature?: number;
   maxTokens?: number;
   budgetStore?: BudgetStore;
+  isLocalDev?: boolean;
 }
 
 function stripMarkdownFences(text: string): string {
@@ -41,10 +42,11 @@ function stripMarkdownFences(text: string): string {
   return fenceMatch ? fenceMatch[1].trim() : trimmed;
 }
 
-export function resolveBudgetStore(env: Env): BudgetStore {
+export function resolveBudgetStore(env: Env, isLocalDev = false): BudgetStore {
   if (env.BUDGET_DO) return new DurableObjectBudgetStore(env.BUDGET_DO);
   if (env.BUDGET_KV) return new KvBudgetStore(env.BUDGET_KV);
-  return fallbackMemoryStore;
+  if (isLocalDev) return fallbackMemoryStore;
+  throw new OpenRouterError('Budget store not configured.', 503);
 }
 
 export function resolveBudgetLimits(env: Env): BudgetLimits {
@@ -146,13 +148,14 @@ function validateJsonString<T extends z.ZodTypeAny>(
 
 export async function callOpenRouterJson<T extends z.ZodTypeAny>({
   env,
-  userEmail,
+  rateLimitKey,
   systemPrompt,
   userPrompt,
   schema,
   temperature = 0.1,
   maxTokens = 2000,
   budgetStore,
+  isLocalDev = false,
 }: CallOpenRouterOptions<T>): Promise<z.infer<T>> {
   if (env.AI_DISABLED === 'true') {
     throw new OpenRouterError('AI service is temporarily disabled by administrator.', 503);
@@ -166,10 +169,11 @@ export async function callOpenRouterJson<T extends z.ZodTypeAny>({
     );
   }
 
-  const store = budgetStore ?? resolveBudgetStore(env);
+  const store = budgetStore ?? resolveBudgetStore(env, isLocalDev);
   const limits = resolveBudgetLimits(env);
 
-  const firstBudget = await checkAndConsumeBudget(store, userEmail, limits);
+  // Reserve 1 unit for the initial call
+  const firstBudget = await checkAndConsumeBudget(store, rateLimitKey, limits, new Date(), 1);
   if (!firstBudget.allowed) {
     throw new OpenRouterError(firstBudget.reason ?? 'Daily AI budget exceeded.', 429);
   }
@@ -202,8 +206,8 @@ export async function callOpenRouterJson<T extends z.ZodTypeAny>({
     );
   }
 
-  // Count the repair retry against the daily/global budget too
-  const retryBudget = await checkAndConsumeBudget(store, userEmail, limits);
+  // Reserve 1 additional unit for the single repair retry (max 2 units total per logical call)
+  const retryBudget = await checkAndConsumeBudget(store, rateLimitKey, limits, new Date(), 1);
   if (!retryBudget.allowed) {
     throw new OpenRouterError(retryBudget.reason ?? 'Daily AI budget exceeded.', 429);
   }

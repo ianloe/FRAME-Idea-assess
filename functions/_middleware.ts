@@ -1,4 +1,8 @@
-import { isLocalDevBypassAllowed, verifyAccessJwt } from './lib/access';
+import {
+  AccessConfigError,
+  isLocalDevBypassAllowed,
+  verifyAccessJwt,
+} from './lib/access';
 import { RateLimitBinding, enforceRateLimits, isAllowedOrigin } from './lib/security';
 
 export interface Env {
@@ -6,10 +10,12 @@ export interface Env {
   OPENROUTER_MODEL?: string;
   CF_ACCESS_AUD?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_PAGES?: string;
   ALLOW_UNAUTHENTICATED_DEV?: string;
   ALLOWED_ORIGINS?: string;
   APP_ORIGIN?: string;
   AI_DISABLED?: string;
+  LOG_SALT?: string;
   DAILY_CALLS_PER_USER?: string;
   DAILY_CALLS_GLOBAL?: string;
   HOURLY_CALLS_PER_USER?: string;
@@ -20,7 +26,8 @@ export interface Env {
 }
 
 export type RequestData = {
-  userEmail: string;
+  rateLimitKey: string;
+  isLocalDev: boolean;
 } & Record<string, unknown>;
 
 const MAX_BODY_BYTES = 100 * 1024; // 100 KB
@@ -29,6 +36,15 @@ function isJsonContentType(header: string | null): boolean {
   if (!header) return false;
   const mediaType = header.split(';')[0]?.trim().toLowerCase();
   return mediaType === 'application/json';
+}
+
+export async function hashIdentifier(identifier: string, salt: string): Promise<string> {
+  const input = new TextEncoder().encode(`${salt}:${identifier}`);
+  const digest = await crypto.subtle.digest('SHA-256', input);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return hex.slice(0, 12);
 }
 
 export const onRequest: PagesFunction<Env, string, RequestData> = async (context) => {
@@ -78,41 +94,48 @@ export const onRequest: PagesFunction<Env, string, RequestData> = async (context
     );
   }
 
-  // A1: Cloudflare Access JWT verification (fail-closed)
   const devBypass = isLocalDevBypassAllowed(
     {
       teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
       aud: env.CF_ACCESS_AUD,
       allowUnauthenticatedDev: env.ALLOW_UNAUTHENTICATED_DEV,
+      cfPages: env.CF_PAGES,
     },
-    request.url
+    request
   );
 
-  let userEmail = '';
+  let rateLimitKey = '';
+  let subjectLabel = '';
+
   if (devBypass) {
-    userEmail = 'dev@localhost';
+    rateLimitKey = 'user:dev@localhost';
+    subjectLabel = 'dev@localhost';
   } else {
-    if (!env.CF_ACCESS_AUD || !env.CF_ACCESS_TEAM_DOMAIN) {
-      return Response.json({ error: 'Server misconfigured.' }, { status: 500 });
-    }
     const jwt = request.headers.get('Cf-Access-Jwt-Assertion');
-    if (!jwt) {
-      return Response.json({ error: 'Authentication required.' }, { status: 401 });
-    }
     try {
+      if (!env.CF_ACCESS_AUD || !env.CF_ACCESS_TEAM_DOMAIN) {
+        throw new AccessConfigError('CF_ACCESS_AUD or CF_ACCESS_TEAM_DOMAIN not set.');
+      }
+      if (!jwt) {
+        return Response.json({ error: 'Authentication required.' }, { status: 401 });
+      }
       const claims = await verifyAccessJwt(jwt, {
         teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
         aud: env.CF_ACCESS_AUD,
       });
-      userEmail = claims.email;
-    } catch {
+      rateLimitKey = claims.rateLimitKey;
+      subjectLabel = claims.subjectLabel;
+    } catch (err) {
+      if (err instanceof AccessConfigError) {
+        return Response.json({ error: 'Server misconfigured.' }, { status: 500 });
+      }
       return Response.json({ error: 'Authentication required.' }, { status: 401 });
     }
   }
 
-  context.data.userEmail = userEmail;
+  context.data.rateLimitKey = rateLimitKey;
+  context.data.isLocalDev = devBypass;
 
-  // A3: Kill switch
   if (env.AI_DISABLED === 'true') {
     return Response.json(
       { error: 'AI service is temporarily disabled by administrator.' },
@@ -120,14 +143,14 @@ export const onRequest: PagesFunction<Env, string, RequestData> = async (context
     );
   }
 
-  // A2: Distributed rate limiting (per-user & per-IP)
   const clientIp =
     request.headers.get('CF-Connecting-IP') || (devBypass ? '127.0.0.1' : null);
   const rateCheck = await enforceRateLimits({
-    userEmail,
+    rateLimitKey,
     clientIp,
     userMinLimiter: env.RATE_LIMITER_USER_MIN,
     ipLimiter: env.RATE_LIMITER_IP,
+    isLocalDev: devBypass,
   });
   if (!rateCheck.ok) {
     return Response.json(
@@ -141,14 +164,15 @@ export const onRequest: PagesFunction<Env, string, RequestData> = async (context
 
   const response = await next();
   const elapsedMs = Date.now() - start;
+  const userHash = await hashIdentifier(subjectLabel, env.LOG_SALT || 'frame-default-salt');
 
-  // Security: log ONLY method, path, status, userEmail, and timing. Never log bodies or responses.
+  // Security: log ONLY method, path, status, salted 12-char userHash, and timing.
   console.info(
     JSON.stringify({
       method: request.method,
       path: url.pathname,
       status: response.status,
-      user: userEmail,
+      userHash,
       ms: elapsedMs,
     })
   );

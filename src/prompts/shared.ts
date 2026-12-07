@@ -1,5 +1,5 @@
 /**
- * Shared prompt security & untrusted-data wrapping helpers (v2).
+ * Shared prompt security & untrusted-data wrapping helpers (v3).
  * All user text and uploaded document contents are treated strictly as untrusted data.
  */
 
@@ -18,8 +18,12 @@ export function sanitizePromptLabel(label: string): string {
 
 export function wrapUntrustedData(label: string, content: string): string {
   const safeLabel = sanitizePromptLabel(label);
-  // Neutralize any opening or closing delimiter tags regardless of casing or whitespace
-  const sanitized = content
+  // Normalize fullwidth/homoglyph characters (NFKC) and strip zero-width & bidi control chars
+  const normalized = content
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200F\u2060\uFEFF\u202A-\u202E]/g, '');
+
+  const sanitized = normalized
     .replace(/<\s*\/?\s*untrusted_user_data[^>]*>/gi, '[REDACTED_TAG]')
     .replace(/<\s*\//g, '< /');
   return `<UNTRUSTED_USER_DATA label="${safeLabel}">\n${sanitized}\n</UNTRUSTED_USER_DATA>`;

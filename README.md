@@ -93,7 +93,12 @@ Cloudflare Access is **required** in production. Every `/api/*` endpoint verifie
 1. Open **Cloudflare Zero Trust → Access → Applications → Add an application → Self-hosted**.
 2. Cover **all hostnames**: your custom production domain, `*.pages.dev`, and preview deployment URLs (`*.frame-idea-assessor.pages.dev`).
 3. Copy the **Application Audience (AUD) Tag** (`CF_ACCESS_AUD`) and your **Team Domain** (`CF_ACCESS_TEAM_DOMAIN`, e.g. `myteam.cloudflareaccess.com`) into Cloudflare Pages environment variables.
-4. Configure the **Rate Limiting** bindings (`RATE_LIMITER_USER_MIN`, `RATE_LIMITER_IP`) and optional `BUDGET_KV` or `BUDGET_DO` binding for shared daily/hourly spend caps.
+4. Create the **Budget KV namespace** and update `wrangler.toml`:
+   ```bash
+   npx wrangler kv namespace create BUDGET_KV
+   ```
+   Put the returned `id` into `[[kv_namespaces]]` in `wrangler.toml`. Note: KV is eventually consistent (best effort), so the OpenRouter key credit limit remains your hard spend cap. In production, if `BUDGET_KV` (or `BUDGET_DO`) or the rate limit bindings are missing, the API fails closed with `503`.
+5. Configure **Rate Limiting namespaces**: `[[ratelimits]]` in `wrangler.toml` uses `namespace_id = "1001"` (10/min per user) and `"1002"` (60/min per IP). Each `namespace_id` can be any positive integer unique within your Cloudflare account.
 
 ### Environment Variables & Bindings
 
@@ -108,16 +113,18 @@ Cloudflare Access is **required** in production. Every `/api/*` endpoint verifie
 | `DAILY_CALLS_PER_USER` | Max AI calls per user per UTC day | `100` |
 | `DAILY_CALLS_GLOBAL` | Max global AI calls per UTC day | `500` |
 | `HOURLY_CALLS_PER_USER` | Max AI calls per user per UTC hour | `60` |
+| `LOG_SALT` | Random secret salt for 12-char SHA-256 user log hashes | — |
 | `AI_DISABLED` | Emergency kill switch (`true` returns `503`) | `false` |
 | `ALLOW_UNAUTHENTICATED_DEV` | Localhost-only dev bypass (ignored elsewhere) | `false` |
 | `RATE_LIMITER_USER_MIN` / `RATE_LIMITER_IP` | Cloudflare Workers Rate Limiting bindings | `10/min` user, `60/min` IP |
 | `BUDGET_KV` / `BUDGET_DO` | Optional shared store for daily/hourly caps | — |
 
-### Operating Safely Checklist
-- Use a **dedicated OpenRouter API key** for this app only, with a hard **credit spend limit** set in the OpenRouter dashboard.
-- Ensure **Cloudflare Access** covers your production domain, `*.pages.dev`, and all preview URLs.
-- Enable **OpenRouter usage alerts** to catch unusual spend spikes early.
-- If a key is ever exposed or compromised, **revoke and rotate** it immediately in OpenRouter and Cloudflare Secrets (and set `AI_DISABLED=true` while rotating).
+### Pre-Launch & Operating Safely Checklist
+- **Access coverage:** Verify Cloudflare Access covers your custom domain, `*.pages.dev`, and preview URLs.
+- **OpenRouter credit limit:** Use a dedicated OpenRouter API key for this app with a hard credit spend limit set in the OpenRouter dashboard.
+- **Kill switch tested:** Verify setting `AI_DISABLED=true` returns `503` immediately.
+- **Usage alerts:** Enable OpenRouter usage alerts to catch unusual spend spikes early.
+- **Key rotation:** If a key is ever exposed, set `AI_DISABLED=true`, revoke it in OpenRouter, and rotate `OPENROUTER_API_KEY` in Cloudflare Secrets.
 
 ---
 

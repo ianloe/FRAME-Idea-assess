@@ -15,7 +15,8 @@ export const onRequestPost: PagesFunction<Env, string, RequestData> = async (con
   try {
     const result = await callOpenRouterJson({
       env: context.env,
-      userEmail: context.data.userEmail,
+      rateLimitKey: context.data.rateLimitKey,
+      isLocalDev: context.data.isLocalDev,
       systemPrompt: FRAME_QUESTIONS_SYSTEM_PROMPT,
       userPrompt: buildFrameQuestionsUserPrompt(parsed.data),
       schema: FrameDraftResponseSchema,
