@@ -10,7 +10,7 @@ import {
 } from './budget';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+const DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
 const UPSTREAM_TOTAL_TIMEOUT_MS = 24_000;
 const MIN_RETRY_BUDGET_MS = 4_000;
 
