@@ -17,7 +17,7 @@
     "jspdf": "4.2.1",
     "mammoth": "1.13.1",
     "pdfjs-dist": "4.10.38",
-    "react": "19.1.0",
+    "react": "19.3.1",
     "react-dom": "19.1.0",
     "zod": "4.6.7"
   },
@@ -25,7 +25,7 @@
     "@cloudflare/workers-types": "4.20250224.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "24.0.0",
-    "@types/react": "19.1.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.1.0",
     "@vitejs/plugin-react": "6.3.1",
     "tailwindcss": "4.3.5",
