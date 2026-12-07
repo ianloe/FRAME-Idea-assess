@@ -3,7 +3,7 @@ compatibility_date = "2025-02-01"
 pages_build_output_dir = "dist"
 
 [vars]
-OPENROUTER_MODEL = "google/gemini-2.5-flash"
+OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 DAILY_CALLS_PER_USER = "100"
 DAILY_CALLS_GLOBAL = "500"
 HOURLY_CALLS_PER_USER = "60"
