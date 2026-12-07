@@ -11,7 +11,7 @@ import {
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
-const UPSTREAM_TOTAL_TIMEOUT_MS = 24_000;
+const UPSTREAM_TOTAL_TIMEOUT_MS = 22_000;
 const MIN_RETRY_BUDGET_MS = 4_000;
 
 const fallbackMemoryStore = new MemoryBudgetStore();
@@ -76,12 +76,15 @@ async function fetchCompletion(
     headers['HTTP-Referer'] = referer;
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1_000, timeoutMs));
+
   let res: Response;
   try {
     res = await fetch(OPENROUTER_URL, {
       method: 'POST',
       headers,
-      signal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
+      signal: controller.signal,
       body: JSON.stringify({
         model,
         temperature,
@@ -91,6 +94,7 @@ async function fetchCompletion(
       }),
     });
   } catch (err) {
+    clearTimeout(timer);
     if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
       throw new OpenRouterError('Upstream AI request timed out. Please try again.', 504);
     }
@@ -98,6 +102,7 @@ async function fetchCompletion(
   }
 
   if (!res.ok) {
+    clearTimeout(timer);
     if (res.status === 429) {
       throw new OpenRouterError('Upstream AI provider rate limit reached. Please retry shortly.', 429);
     }
@@ -109,8 +114,13 @@ async function fetchCompletion(
   };
   try {
     data = (await res.json()) as typeof data;
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      throw new OpenRouterError('Upstream AI response timed out. Please try again.', 504);
+    }
     throw new OpenRouterError('Upstream AI provider returned malformed JSON.', 502);
+  } finally {
+    clearTimeout(timer);
   }
 
   const choice = data.choices?.[0];
