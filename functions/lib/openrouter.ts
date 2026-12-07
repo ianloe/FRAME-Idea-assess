@@ -1,8 +1,19 @@
 import { z } from 'zod';
 import type { Env } from '../_middleware';
+import {
+  BudgetLimits,
+  BudgetStore,
+  DurableObjectBudgetStore,
+  KvBudgetStore,
+  MemoryBudgetStore,
+  checkAndConsumeBudget,
+} from './budget';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_MODEL = 'google/gemini-2.5-flash';
+const UPSTREAM_TIMEOUT_MS = 45_000;
+
+const fallbackMemoryStore = new MemoryBudgetStore();
 
 export class OpenRouterError extends Error {
   status: number;
@@ -15,10 +26,13 @@ export class OpenRouterError extends Error {
 
 interface CallOpenRouterOptions<T extends z.ZodTypeAny> {
   env: Env;
+  userEmail: string;
   systemPrompt: string;
   userPrompt: string;
   schema: T;
   temperature?: number;
+  maxTokens?: number;
+  budgetStore?: BudgetStore;
 }
 
 function stripMarkdownFences(text: string): string {
@@ -27,26 +41,57 @@ function stripMarkdownFences(text: string): string {
   return fenceMatch ? fenceMatch[1].trim() : trimmed;
 }
 
+export function resolveBudgetStore(env: Env): BudgetStore {
+  if (env.BUDGET_DO) return new DurableObjectBudgetStore(env.BUDGET_DO);
+  if (env.BUDGET_KV) return new KvBudgetStore(env.BUDGET_KV);
+  return fallbackMemoryStore;
+}
+
+export function resolveBudgetLimits(env: Env): BudgetLimits {
+  return {
+    dailyPerUser: Number(env.DAILY_CALLS_PER_USER) || 100,
+    dailyGlobal: Number(env.DAILY_CALLS_GLOBAL) || 500,
+    hourlyPerUser: Number(env.HOURLY_CALLS_PER_USER) || 60,
+  };
+}
+
 async function fetchCompletion(
   apiKey: string,
   model: string,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  temperature: number
-): Promise<string> {
-  const res = await fetch(OPENROUTER_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'X-Title': 'FRAME Idea Assessor',
-    },
-    body: JSON.stringify({
-      model,
-      temperature,
-      response_format: { type: 'json_object' },
-      messages,
-    }),
-  });
+  temperature: number,
+  maxTokens: number,
+  referer?: string
+): Promise<{ content: string; finishReason?: string }> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    'X-Title': 'FRAME Idea Assessor',
+  };
+  if (referer) {
+    headers['HTTP-Referer'] = referer;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      body: JSON.stringify({
+        model,
+        temperature,
+        max_tokens: maxTokens,
+        response_format: { type: 'json_object' },
+        messages,
+      }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      throw new OpenRouterError('Upstream AI request timed out. Please try again.', 504);
+    }
+    throw new OpenRouterError('Failed to reach upstream AI provider.', 502);
+  }
 
   if (!res.ok) {
     if (res.status === 429) {
@@ -55,28 +100,36 @@ async function fetchCompletion(
     throw new OpenRouterError(`Upstream AI provider error (HTTP ${res.status}).`, 502);
   }
 
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+  let data: {
+    choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
   };
+  try {
+    data = (await res.json()) as typeof data;
+  } catch {
+    throw new OpenRouterError('Upstream AI provider returned malformed JSON.', 502);
+  }
 
-  const content = data.choices?.[0]?.message?.content;
+  const choice = data.choices?.[0];
+  const content = choice?.message?.content;
   if (!content || typeof content !== 'string') {
     throw new OpenRouterError('AI provider returned an empty response.', 502);
   }
 
-  return content;
+  return { content, finishReason: choice?.finish_reason };
 }
 
 function validateJsonString<T extends z.ZodTypeAny>(
   rawContent: string,
   schema: T
-): { ok: true; data: z.infer<T> } | { ok: false; error: string } {
+):
+  | { ok: true; data: z.infer<T> }
+  | { ok: false; validJsonText: boolean; error: string } {
   const cleaned = stripMarkdownFences(rawContent);
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(cleaned);
   } catch {
-    return { ok: false, error: 'Response was not valid JSON.' };
+    return { ok: false, validJsonText: false, error: 'Response was not valid JSON.' };
   }
 
   const result = schema.safeParse(parsedJson);
@@ -85,7 +138,7 @@ function validateJsonString<T extends z.ZodTypeAny>(
       .slice(0, 5)
       .map((i) => `${i.path.join('.') || 'root'}: ${i.message}`)
       .join('; ');
-    return { ok: false, error: `Schema mismatch: ${summary}` };
+    return { ok: false, validJsonText: true, error: `Schema mismatch: ${summary}` };
   }
 
   return { ok: true, data: result.data };
@@ -93,11 +146,18 @@ function validateJsonString<T extends z.ZodTypeAny>(
 
 export async function callOpenRouterJson<T extends z.ZodTypeAny>({
   env,
+  userEmail,
   systemPrompt,
   userPrompt,
   schema,
   temperature = 0.1,
+  maxTokens = 2000,
+  budgetStore,
 }: CallOpenRouterOptions<T>): Promise<z.infer<T>> {
+  if (env.AI_DISABLED === 'true') {
+    throw new OpenRouterError('AI service is temporarily disabled by administrator.', 503);
+  }
+
   const apiKey = env.OPENROUTER_API_KEY;
   if (!apiKey) {
     throw new OpenRouterError(
@@ -106,30 +166,67 @@ export async function callOpenRouterJson<T extends z.ZodTypeAny>({
     );
   }
 
+  const store = budgetStore ?? resolveBudgetStore(env);
+  const limits = resolveBudgetLimits(env);
+
+  const firstBudget = await checkAndConsumeBudget(store, userEmail, limits);
+  if (!firstBudget.allowed) {
+    throw new OpenRouterError(firstBudget.reason ?? 'Daily AI budget exceeded.', 429);
+  }
+
   const model = env.OPENROUTER_MODEL || DEFAULT_MODEL;
+  const referer = env.APP_ORIGIN || env.ALLOWED_ORIGINS?.split(',')[0]?.trim();
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt },
   ];
 
-  const firstAttempt = await fetchCompletion(apiKey, model, messages, temperature);
-  const firstValidation = validateJsonString(firstAttempt, schema);
+  const firstAttempt = await fetchCompletion(
+    apiKey,
+    model,
+    messages,
+    temperature,
+    maxTokens,
+    referer
+  );
+  const firstValidation = validateJsonString(firstAttempt.content, schema);
   if (firstValidation.ok) {
     return firstValidation.data;
   }
 
-  // Retry once with a repair prompt
+  // Only retry if the first response was valid JSON text (not truncated/empty/non-JSON)
+  if (!firstValidation.validJsonText || firstAttempt.finishReason === 'length') {
+    throw new OpenRouterError(
+      `AI returned incomplete or invalid JSON (${firstValidation.error}). Please try again.`,
+      502
+    );
+  }
+
+  // Count the repair retry against the daily/global budget too
+  const retryBudget = await checkAndConsumeBudget(store, userEmail, limits);
+  if (!retryBudget.allowed) {
+    throw new OpenRouterError(retryBudget.reason ?? 'Daily AI budget exceeded.', 429);
+  }
+
+  const repairMaxTokens = Math.min(maxTokens, 1500);
   const repairMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     ...messages,
-    { role: 'assistant', content: firstAttempt },
+    { role: 'assistant', content: firstAttempt.content },
     {
       role: 'user',
-      content: `Your previous response failed JSON/schema validation (${firstValidation.error}). Return ONLY a valid JSON object matching the exact requested schema, with no markdown fences or extra commentary.`,
+      content: `Your previous response failed schema validation (${firstValidation.error}). Return ONLY a valid JSON object matching the exact requested schema, with no markdown fences or extra commentary.`,
     },
   ];
 
-  const secondAttempt = await fetchCompletion(apiKey, model, repairMessages, 0);
-  const secondValidation = validateJsonString(secondAttempt, schema);
+  const secondAttempt = await fetchCompletion(
+    apiKey,
+    model,
+    repairMessages,
+    0,
+    repairMaxTokens,
+    referer
+  );
+  const secondValidation = validateJsonString(secondAttempt.content, schema);
   if (secondValidation.ok) {
     return secondValidation.data;
   }

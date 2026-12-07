@@ -4,3 +4,21 @@ pages_build_output_dir = "dist"
 
 [vars]
 OPENROUTER_MODEL = "google/gemini-2.5-flash"
+DAILY_CALLS_PER_USER = "100"
+DAILY_CALLS_GLOBAL = "500"
+HOURLY_CALLS_PER_USER = "60"
+AI_DISABLED = "false"
+
+# Cloudflare Workers Rate Limiting bindings (configure namespace IDs in Cloudflare dashboard)
+[[ratelimits]]
+name = "RATE_LIMITER_USER_MIN"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMITER_IP"
+namespace_id = "1002"
+simple = { limit = 60, period = 60 }
+
+# Optional: bind a KV namespace ("BUDGET_KV") or Durable Object ("BUDGET_DO")
+# in the Cloudflare Pages dashboard for shared daily/hourly spend counters across isolates.

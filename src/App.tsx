@@ -20,7 +20,7 @@ import {
   parseAssessmentFile,
   saveToSessionStorage,
 } from './lib/storage';
-import { postJson } from './lib/apiClient';
+import { SessionExpiredError, postJson } from './lib/apiClient';
 import { FitDimensionKey, computeFitVerdict } from './config/fit';
 import { FRAME_ORDER } from './config/frame';
 import type { FrameDraftResponse } from './prompts/frameQuestions';
@@ -48,6 +48,7 @@ export function App() {
 
   const [loadingStage, setLoadingStage] = useState<StageId | null>(null);
   const [stageError, setStageError] = useState<Partial<Record<StageId, string>>>({});
+  const [sessionExpired, setSessionExpired] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -126,6 +127,9 @@ export function App() {
       }));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof SessionExpiredError) {
+        setSessionExpired(true);
+      }
       const message = err instanceof Error ? err.message : 'Extraction failed.';
       setStageError((prev) => ({ ...prev, start: message, extract: message }));
     } finally {
@@ -172,6 +176,9 @@ export function App() {
       }));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof SessionExpiredError) {
+        setSessionExpired(true);
+      }
       const message = err instanceof Error ? err.message : 'Fit analysis failed.';
       setStageError((prev) => ({ ...prev, fit: message }));
     } finally {
@@ -211,6 +218,9 @@ export function App() {
       }));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof SessionExpiredError) {
+        setSessionExpired(true);
+      }
       const message = err instanceof Error ? err.message : 'Risk generation failed.';
       setStageError((prev) => ({ ...prev, risks: message }));
     } finally {
@@ -298,6 +308,9 @@ export function App() {
       });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof SessionExpiredError) {
+        setSessionExpired(true);
+      }
       const message = err instanceof Error ? err.message : 'FRAME question drafting failed.';
       setStageError((prev) => ({ ...prev, frame: message }));
     } finally {
@@ -343,6 +356,9 @@ export function App() {
       }));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof SessionExpiredError) {
+        setSessionExpired(true);
+      }
       const message = err instanceof Error ? err.message : 'Metrics generation failed.';
       setStageError((prev) => ({ ...prev, metrics: message }));
     } finally {
@@ -395,6 +411,9 @@ export function App() {
       }));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof SessionExpiredError) {
+        setSessionExpired(true);
+      }
       const message = err instanceof Error ? err.message : 'Action plan generation failed.';
       setStageError((prev) => ({ ...prev, plan: message }));
     } finally {
@@ -675,6 +694,33 @@ export function App() {
       }}
       onStartNew={handleStartNew}
     >
+      {sessionExpired && (
+        <div
+          role="alert"
+          className="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-400 text-amber-950 text-sm flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            Your session has expired. Your work is kept in this tab. Please sign in again.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSaveJson}
+              className="px-3 py-1.5 rounded-md bg-white border border-amber-400 text-amber-950 text-xs font-semibold hover:bg-amber-100"
+            >
+              Save JSON now
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-3 py-1.5 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+            >
+              Sign in again
+            </button>
+          </div>
+        </div>
+      )}
+
       {statusBanner && (
         <div
           role={statusBanner.type === 'error' ? 'alert' : 'status'}

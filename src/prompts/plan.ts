@@ -4,29 +4,31 @@ import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedData } from './shared';
 
 export const PLAN_PROMPT_VERSION = 'v1';
 
-export const PlanRequestSchema = z.object({
-  extractedFacts: ExtractedFactsSchema,
-  fitVerdict: z.string(),
-  blockingDimensions: z.array(z.string()).max(12),
-  topRiskTitles: z.array(z.string()).max(15),
-  openFrameCount: z.number().int().min(0),
-});
+export const PlanRequestSchema = z
+  .object({
+    extractedFacts: ExtractedFactsSchema,
+    fitVerdict: z.string().max(200),
+    blockingDimensions: z.array(z.string().max(200)).max(12),
+    topRiskTitles: z.array(z.string().max(200)).max(15),
+    openFrameCount: z.number().int().min(0).max(500),
+  })
+  .strict();
 
 export const AiTaskSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  description: z.string().min(1),
-  owner: z.string().optional(),
-  dependsOn: z.array(z.string()).default([]),
+  id: z.string().min(1).max(1_000),
+  title: z.string().min(1).max(200),
+  description: z.string().min(1).max(20_000),
+  owner: z.string().max(1_000).optional(),
+  dependsOn: z.array(z.string().max(1_000)).max(20).default([]),
   effort: z.enum(['S', 'M', 'L']),
   frameLink: FrameLinkSchema.optional(),
 });
 
 export const AiPhaseSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  objective: z.string().min(1),
-  exitGate: z.string().min(1),
+  id: z.string().min(1).max(1_000),
+  name: z.string().min(1).max(200),
+  objective: z.string().min(1).max(20_000),
+  exitGate: z.string().min(1).max(20_000),
   tasks: z.array(AiTaskSchema).min(2).max(6),
 });
 

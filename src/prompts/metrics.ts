@@ -8,22 +8,24 @@ import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedData } from './shared';
 
 export const METRICS_PROMPT_VERSION = 'v1';
 
-export const MetricsRequestSchema = z.object({
-  rawText: z.string().max(25_000),
-  extractedFacts: ExtractedFactsSchema,
-  fitVerdict: z.string(),
-  focusSummary: z.string().max(4_000),
-});
+export const MetricsRequestSchema = z
+  .object({
+    rawText: z.string().max(25_000),
+    extractedFacts: ExtractedFactsSchema,
+    fitVerdict: z.string().max(200),
+    focusSummary: z.string().max(4_000),
+  })
+  .strict();
 
 export const AiMetricItemSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
+  id: z.string().min(1).max(1_000),
+  name: z.string().min(1).max(200),
   type: MetricTypeSchema,
-  definition: z.string().min(1),
-  formula: z.string().optional(),
-  target: z.string().min(1),
-  frequency: z.string().min(1),
-  owner: z.string().optional(),
+  definition: z.string().min(1).max(20_000),
+  formula: z.string().max(1_000).optional(),
+  target: z.string().min(1).max(1_000),
+  frequency: z.string().min(1).max(1_000),
+  owner: z.string().max(1_000).optional(),
   frameLink: FrameLinkSchema,
 });
 

@@ -1,4 +1,4 @@
-import type { Env } from '../_middleware';
+import type { Env, RequestData } from '../_middleware';
 import { callOpenRouterJson, OpenRouterError } from '../lib/openrouter';
 import { parseRequestBody } from '../lib/validate';
 import {
@@ -9,17 +9,19 @@ import {
 } from '../../src/prompts/risks';
 import { computeRiskRating, type Risk } from '../../src/schema/assessment';
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<Env, string, RequestData> = async (context) => {
   const parsed = await parseRequestBody(context.request, RisksRequestSchema);
   if (!parsed.ok) return parsed.response;
 
   try {
     const aiResult = await callOpenRouterJson({
       env: context.env,
+      userEmail: context.data.userEmail,
       systemPrompt: RISKS_SYSTEM_PROMPT,
       userPrompt: buildRisksUserPrompt(parsed.data),
       schema: RisksResponseSchema,
       temperature: 0.2,
+      maxTokens: 4000,
     });
 
     const risks: Risk[] = aiResult.risks.map((item, idx) => {

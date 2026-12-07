@@ -1,4 +1,4 @@
-import type { Env } from '../_middleware';
+import type { Env, RequestData } from '../_middleware';
 import { callOpenRouterJson, OpenRouterError } from '../lib/openrouter';
 import { parseRequestBody } from '../lib/validate';
 import {
@@ -9,17 +9,19 @@ import {
 } from '../../src/prompts/metrics';
 import type { Metric } from '../../src/schema/assessment';
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<Env, string, RequestData> = async (context) => {
   const parsed = await parseRequestBody(context.request, MetricsRequestSchema);
   if (!parsed.ok) return parsed.response;
 
   try {
     const aiResult = await callOpenRouterJson({
       env: context.env,
+      userEmail: context.data.userEmail,
       systemPrompt: METRICS_SYSTEM_PROMPT,
       userPrompt: buildMetricsUserPrompt(parsed.data),
       schema: MetricsResponseSchema,
       temperature: 0.2,
+      maxTokens: 4000,
     });
 
     const metrics: Metric[] = aiResult.metrics.map((m, idx) => ({

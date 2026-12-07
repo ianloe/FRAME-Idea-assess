@@ -2,3 +2,19 @@
 # NEVER commit .dev.vars or real API keys to git.
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
 OPENROUTER_MODEL=google/gemini-2.5-flash
+
+# Cloudflare Access JWT verification (required in production)
+CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+CF_ACCESS_AUD=your-access-application-aud-tag
+
+# Local dev only (ignored unless request host is localhost or 127.0.0.1)
+ALLOW_UNAUTHENTICATED_DEV=true
+
+# Comma-separated allowed origins for CORS & CSRF checks
+ALLOWED_ORIGINS=http://localhost:8788,http://127.0.0.1:8788
+
+# Spend & kill-switch controls
+DAILY_CALLS_PER_USER=100
+DAILY_CALLS_GLOBAL=500
+HOURLY_CALLS_PER_USER=60
+AI_DISABLED=false

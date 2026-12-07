@@ -1,4 +1,4 @@
-import type { Env } from '../_middleware';
+import type { Env, RequestData } from '../_middleware';
 import { callOpenRouterJson, OpenRouterError } from '../lib/openrouter';
 import { parseRequestBody } from '../lib/validate';
 import {
@@ -8,17 +8,19 @@ import {
   buildExtractUserPrompt,
 } from '../../src/prompts/extract';
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<Env, string, RequestData> = async (context) => {
   const parsed = await parseRequestBody(context.request, ExtractRequestSchema);
   if (!parsed.ok) return parsed.response;
 
   try {
     const result = await callOpenRouterJson({
       env: context.env,
+      userEmail: context.data.userEmail,
       systemPrompt: EXTRACT_SYSTEM_PROMPT,
       userPrompt: buildExtractUserPrompt(parsed.data.rawText),
       schema: ExtractResponseSchema,
       temperature: 0.1,
+      maxTokens: 2000,
     });
     return Response.json(result);
   } catch (err) {

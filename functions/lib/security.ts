@@ -1,42 +1,76 @@
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 30;
-
-export interface RateEntry {
-  count: number;
-  resetAt: number;
+export interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-export function isAllowedOrigin(request: Request): boolean {
+export function parseAllowedOrigins(allowedOriginsEnv?: string): string[] {
+  if (!allowedOriginsEnv) return [];
+  return allowedOriginsEnv
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Tightened origin check for state-changing /api/* POST requests.
+ * Requires either an Origin matching ALLOWED_ORIGINS (or site origin)
+ * OR Sec-Fetch-Site === 'same-origin'.
+ */
+export function isAllowedOrigin(request: Request, allowedOriginsEnv?: string): boolean {
+  const siteOrigin = new URL(request.url).origin;
+  const configured = parseAllowedOrigins(allowedOriginsEnv);
+  const allowedSet = new Set(configured.length > 0 ? configured : [siteOrigin]);
+  allowedSet.add(siteOrigin);
+
   const origin = request.headers.get('Origin');
-  if (!origin) return true;
-  const requestOrigin = new URL(request.url).origin;
-  return origin === requestOrigin;
+  if (origin) {
+    return allowedSet.has(origin);
+  }
+
+  const secFetchSite = request.headers.get('Sec-Fetch-Site');
+  return secFetchSite === 'same-origin';
 }
 
-export function checkRateLimit(
-  ipRateMap: Map<string, RateEntry>,
-  ip: string,
-  now: number = Date.now()
-): { allowed: boolean; retryAfterSec: number } {
-  const current = ipRateMap.get(ip);
+export interface RateLimitCheckInput {
+  userEmail?: string;
+  clientIp?: string | null;
+  userMinLimiter?: RateLimitBinding;
+  ipLimiter?: RateLimitBinding;
+}
 
-  if (!current || current.resetAt <= now) {
-    ipRateMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-    if (ipRateMap.size > 1000) {
-      for (const [key, entry] of ipRateMap.entries()) {
-        if (entry.resetAt <= now) ipRateMap.delete(key);
-      }
+export async function enforceRateLimits({
+  userEmail,
+  clientIp,
+  userMinLimiter,
+  ipLimiter,
+}: RateLimitCheckInput): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!userEmail) {
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+  if (!clientIp) {
+    return { ok: false, status: 400, error: 'Missing client IP header.' };
+  }
+
+  if (userMinLimiter) {
+    const userRes = await userMinLimiter.limit({ key: `user:${userEmail}` });
+    if (!userRes.success) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'Rate limit exceeded (max 10 AI calls per minute). Please wait 60 seconds.',
+      };
     }
-    return { allowed: true, retryAfterSec: 0 };
   }
 
-  if (current.count >= RATE_LIMIT_MAX_REQUESTS) {
-    return {
-      allowed: false,
-      retryAfterSec: Math.max(1, Math.ceil((current.resetAt - now) / 1000)),
-    };
+  if (ipLimiter) {
+    const ipRes = await ipLimiter.limit({ key: `ip:${clientIp}` });
+    if (!ipRes.success) {
+      return {
+        ok: false,
+        status: 429,
+        error: 'IP rate limit exceeded. Please wait 60 seconds and try again.',
+      };
+    }
   }
 
-  current.count += 1;
-  return { allowed: true, retryAfterSec: 0 };
+  return { ok: true };
 }

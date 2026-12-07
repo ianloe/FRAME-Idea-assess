@@ -1,4 +1,4 @@
-import type { Env } from '../_middleware';
+import type { Env, RequestData } from '../_middleware';
 import { callOpenRouterJson, OpenRouterError } from '../lib/openrouter';
 import { parseRequestBody } from '../lib/validate';
 import {
@@ -9,17 +9,19 @@ import {
 } from '../../src/prompts/fit';
 import { computeFitVerdict } from '../../src/config/fit';
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<Env, string, RequestData> = async (context) => {
   const parsed = await parseRequestBody(context.request, FitRequestSchema);
   if (!parsed.ok) return parsed.response;
 
   try {
     const aiResult = await callOpenRouterJson({
       env: context.env,
+      userEmail: context.data.userEmail,
       systemPrompt: FIT_SYSTEM_PROMPT,
       userPrompt: buildFitUserPrompt(parsed.data.rawText, parsed.data.extractedFacts),
       schema: FitResponseSchema,
       temperature: 0.1,
+      maxTokens: 2000,
     });
 
     const computed = computeFitVerdict(aiResult.dimensions);

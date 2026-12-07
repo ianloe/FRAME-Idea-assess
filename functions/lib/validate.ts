@@ -1,6 +1,52 @@
 import { z } from 'zod';
 
-const MAX_BODY_BYTES = 100 * 1024; // 100 KB
+export const MAX_BODY_BYTES = 100 * 1024; // 100 KB
+
+export class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Payload too large. Maximum request size is 100 KB.');
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+/**
+ * Reads request.body incrementally via getReader() and aborts immediately
+ * as soon as cumulative byte length exceeds maxBytes (handles chunked encoding).
+ */
+export async function readBodyWithLimit(
+  request: Request,
+  maxBytes: number = MAX_BODY_BYTES
+): Promise<string> {
+  if (!request.body) {
+    return '';
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new PayloadTooLargeError();
+      }
+      chunks.push(value);
+    }
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(combined);
+}
 
 export async function parseRequestBody<T extends z.ZodTypeAny>(
   request: Request,
@@ -15,21 +61,17 @@ export async function parseRequestBody<T extends z.ZodTypeAny>(
 
   let rawText: string;
   try {
-    rawText = await request.text();
-  } catch {
+    rawText = await readBodyWithLimit(request, MAX_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      return {
+        ok: false,
+        response: Response.json({ error: err.message }, { status: 413 }),
+      };
+    }
     return {
       ok: false,
       response: Response.json({ error: 'Unable to read request body.' }, { status: 400 }),
-    };
-  }
-
-  if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
-    return {
-      ok: false,
-      response: Response.json(
-        { error: 'Payload too large. Maximum request size is 100 KB.' },
-        { status: 413 }
-      ),
     };
   }
 

@@ -87,21 +87,46 @@ npx wrangler pages secret put OPENROUTER_API_KEY --project-name=frame-idea-asses
 ```
 `OPENROUTER_MODEL` is configured in `wrangler.toml` (`[vars]`) and can be overridden in the Cloudflare Pages dashboard without code changes.
 
-### 3. Protect OpenRouter Credits with Cloudflare Access (Recommended)
-To prevent unauthorized users from consuming your OpenRouter credits while keeping the app stateless:
+### 3. Protect OpenRouter Credits with Cloudflare Access (Required)
+Cloudflare Access is **required** in production. Every `/api/*` endpoint verifies the `Cf-Access-Jwt-Assertion` JWT signature, audience (`CF_ACCESS_AUD`), issuer (`CF_ACCESS_TEAM_DOMAIN`), and expiry — and fails closed (`500`) if those variables are unset.
+
 1. Open **Cloudflare Zero Trust → Access → Applications → Add an application → Self-hosted**.
-2. Set the application domain to your Pages URL (e.g. `frame-idea-assessor.pages.dev`).
-3. Add an **Allow** policy for your authorized emails or identity provider (Email OTP, Google, or GitHub SSO).
-4. Set a monthly/total **credit spend limit** directly on your API key in the OpenRouter dashboard as a hard cap.
+2. Cover **all hostnames**: your custom production domain, `*.pages.dev`, and preview deployment URLs (`*.frame-idea-assessor.pages.dev`).
+3. Copy the **Application Audience (AUD) Tag** (`CF_ACCESS_AUD`) and your **Team Domain** (`CF_ACCESS_TEAM_DOMAIN`, e.g. `myteam.cloudflareaccess.com`) into Cloudflare Pages environment variables.
+4. Configure the **Rate Limiting** bindings (`RATE_LIMITER_USER_MIN`, `RATE_LIMITER_IP`) and optional `BUDGET_KV` or `BUDGET_DO` binding for shared daily/hourly spend caps.
+
+### Environment Variables & Bindings
+
+| Variable / Binding | Purpose | Default / Example |
+|---|---|---|
+| `OPENROUTER_API_KEY` | OpenRouter API secret (Cloudflare Secret) | — |
+| `OPENROUTER_MODEL` | Model identifier | `google/gemini-2.5-flash` |
+| `CF_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain | `team.cloudflareaccess.com` |
+| `CF_ACCESS_AUD` | Cloudflare Access application AUD tag | — |
+| `ALLOWED_ORIGINS` | Comma-separated allowed origins for CORS/CSRF | `https://your-domain.com` |
+| `APP_ORIGIN` | Optional `HTTP-Referer` sent to OpenRouter | `https://your-domain.com` |
+| `DAILY_CALLS_PER_USER` | Max AI calls per user per UTC day | `100` |
+| `DAILY_CALLS_GLOBAL` | Max global AI calls per UTC day | `500` |
+| `HOURLY_CALLS_PER_USER` | Max AI calls per user per UTC hour | `60` |
+| `AI_DISABLED` | Emergency kill switch (`true` returns `503`) | `false` |
+| `ALLOW_UNAUTHENTICATED_DEV` | Localhost-only dev bypass (ignored elsewhere) | `false` |
+| `RATE_LIMITER_USER_MIN` / `RATE_LIMITER_IP` | Cloudflare Workers Rate Limiting bindings | `10/min` user, `60/min` IP |
+| `BUDGET_KV` / `BUDGET_DO` | Optional shared store for daily/hourly caps | — |
+
+### Operating Safely Checklist
+- Use a **dedicated OpenRouter API key** for this app only, with a hard **credit spend limit** set in the OpenRouter dashboard.
+- Ensure **Cloudflare Access** covers your production domain, `*.pages.dev`, and all preview URLs.
+- Enable **OpenRouter usage alerts** to catch unusual spend spikes early.
+- If a key is ever exposed or compromised, **revoke and rotate** it immediately in OpenRouter and Cloudflare Secrets (and set `AI_DISABLED=true` while rotating).
 
 ---
 
 ## Security & Privacy Controls
 
-- **Strict Headers (`public/_headers`)**: `Content-Security-Policy` (`script-src 'self'`, `connect-src 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`.
+- **Strict Headers (`public/_headers`)**: Live rules on `/*` enforcing `Content-Security-Policy` (`script-src 'self'`, `connect-src 'self'`, `frame-ancestors 'none'`, `upgrade-insecure-requests`), `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, and `Permissions-Policy`.
 - **Untrusted-Data Isolation**: User and document text is wrapped in `<UNTRUSTED_USER_DATA>` delimiters with anti-injection instructions and tag sanitization.
-- **API Hardening (`functions/_middleware.ts`)**: Same-origin CORS check, 100 KB payload cap, per-IP rate limiting (`429` + `Retry-After`), and status/timing-only logging (request bodies and model responses are never logged).
-- **Schema Validation**: All saved files and API responses are validated with `zod` (`src/schema/assessment.ts`). Loaded content is never rendered with `dangerouslySetInnerHTML`.
+- **API Hardening (`functions/_middleware.ts`)**: Access JWT verification, tightened `Origin` / `Sec-Fetch-Site` CSRF check, `Content-Type: application/json` (`415`), `POST`-only (`405`), streaming 100 KB body limit (`413`), distributed rate limiting (`429` + `Retry-After`), daily/global spend caps, and status/user/timing-only logging (request bodies and model responses are never logged).
+- **Schema Validation**: All saved files and API responses are validated with strict, length-bounded `zod` schemas (`src/schema/assessment.ts`). Loaded content is never rendered with `dangerouslySetInnerHTML`.
 
 ---
 

@@ -1,4 +1,5 @@
-const CACHE_NAME = 'frame-assessor-v1';
+const CACHE_VERSION = '__SW_BUILD_VERSION__';
+const CACHE_NAME = `frame-assessor-${CACHE_VERSION}`;
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -10,9 +11,22 @@ const APP_SHELL = [
   '/icons/logo.jpg',
 ];
 
+function isCacheableStaticPath(pathname) {
+  if (APP_SHELL.includes(pathname)) return true;
+  return pathname.startsWith('/assets/') || pathname.startsWith('/icons/');
+}
+
+function isHtmlResponse(response) {
+  const ct = response.headers.get('content-type') || '';
+  return ct.toLowerCase().includes('text/html');
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -33,15 +47,18 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Never cache API calls
   if (url.pathname.startsWith('/api/')) return;
+  // Never cache URLs containing query strings
+  if (url.search !== '') return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          if (response.ok && !response.redirected && isHtmlResponse(response)) {
+            const copy = response.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)));
+          }
           return response;
         })
         .catch(() => caches.match('/index.html'))
@@ -49,13 +66,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (!isCacheableStaticPath(url.pathname)) return;
+
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((response) => {
-        if (response.ok && response.type === 'basic') {
+        if (response.ok && !response.redirected && response.type === 'basic') {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, copy)));
         }
         return response;
       });

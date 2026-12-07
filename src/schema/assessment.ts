@@ -37,23 +37,27 @@ export const FitVerdictSchema = z.enum([
   'Not ready yet',
 ]);
 
-export const FitDimensionSchema = z.object({
-  key: FitDimensionKeySchema,
-  label: z.string().min(1),
-  score: z.number().int().min(0).max(4),
-  rationale: z.string(),
-  evidenceQuote: z.string().optional(),
-  confidence: z.enum(['low', 'med', 'high']),
-});
+export const FitDimensionSchema = z
+  .object({
+    key: FitDimensionKeySchema,
+    label: z.string().min(1).max(200),
+    score: z.number().int().min(0).max(4),
+    rationale: z.string().max(20_000),
+    evidenceQuote: z.string().max(20_000).optional(),
+    confidence: z.enum(['low', 'med', 'high']),
+  })
+  .strict();
 export type FitDimension = z.infer<typeof FitDimensionSchema>;
 
-export const FitOverrideSchema = z.object({
-  dimensionKey: FitDimensionKeySchema,
-  originalScore: z.number().int().min(0).max(4),
-  overrideScore: z.number().int().min(0).max(4),
-  note: z.string().min(1),
-  overriddenAt: z.string(),
-});
+export const FitOverrideSchema = z
+  .object({
+    dimensionKey: FitDimensionKeySchema,
+    originalScore: z.number().int().min(0).max(4),
+    overrideScore: z.number().int().min(0).max(4),
+    note: z.string().min(1).max(20_000),
+    overriddenAt: z.string().max(1_000),
+  })
+  .strict();
 export type FitOverride = z.infer<typeof FitOverrideSchema>;
 
 export const RiskCategorySchema = z.enum([
@@ -69,36 +73,42 @@ export const RiskCategorySchema = z.enum([
   'Change management',
 ]);
 
-export const RiskSchema = z.object({
-  id: z.string().min(1),
-  category: RiskCategorySchema,
-  title: z.string().min(1),
-  description: z.string().min(1),
-  likelihood: z.number().int().min(1).max(5),
-  impact: z.number().int().min(1).max(5),
-  rating: z.number().int().min(1).max(25),
-  mitigation: z.string().min(1),
-  owner: z.string().optional(),
-  frameLink: FrameLinkSchema,
-  autonomyFlag: z.boolean().default(false),
-  sourceCitation: z.string().optional(),
-  status: z.enum(['proposed', 'accepted', 'rejected', 'edited']),
-});
+export const RiskSchema = z
+  .object({
+    id: z.string().min(1).max(1_000),
+    category: RiskCategorySchema,
+    title: z.string().min(1).max(200),
+    description: z.string().min(1).max(20_000),
+    likelihood: z.number().int().min(1).max(5),
+    impact: z.number().int().min(1).max(5),
+    rating: z.number().int().min(1).max(25),
+    mitigation: z.string().min(1).max(20_000),
+    owner: z.string().max(1_000).optional(),
+    frameLink: FrameLinkSchema,
+    autonomyFlag: z.boolean().default(false),
+    sourceCitation: z.string().max(20_000).optional(),
+    status: z.enum(['proposed', 'accepted', 'rejected', 'edited']),
+  })
+  .strict();
 export type Risk = z.infer<typeof RiskSchema>;
 
-export const FrameQuestionSchema = z.object({
-  id: z.string().min(1),
-  text: z.string().min(1),
-  answer: z.string(),
-  source: z.enum(['user', 'ai-suggested']),
-  status: z.enum(['open', 'answered', 'skipped']),
-});
+export const FrameQuestionSchema = z
+  .object({
+    id: z.string().min(1).max(1_000),
+    text: z.string().min(1).max(20_000),
+    answer: z.string().max(20_000),
+    source: z.enum(['user', 'ai-suggested']),
+    status: z.enum(['open', 'answered', 'skipped']),
+  })
+  .strict();
 export type FrameQuestion = z.infer<typeof FrameQuestionSchema>;
 
-export const FrameSectionSchema = z.object({
-  questions: z.array(FrameQuestionSchema),
-  completeness: z.number().min(0).max(100),
-});
+export const FrameSectionSchema = z
+  .object({
+    questions: z.array(FrameQuestionSchema).max(40),
+    completeness: z.number().min(0).max(100),
+  })
+  .strict();
 export type FrameSection = z.infer<typeof FrameSectionSchema>;
 
 export const MetricTypeSchema = z.enum([
@@ -110,90 +120,112 @@ export const MetricTypeSchema = z.enum([
   'drift',
 ]);
 
-export const MetricSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  type: MetricTypeSchema,
-  definition: z.string().min(1),
-  formula: z.string().optional(),
-  target: z.string().min(1),
-  frequency: z.string().min(1),
-  owner: z.string().optional(),
-  frameLink: FrameLinkSchema,
-  status: z.enum(['proposed', 'accepted', 'edited', 'rejected']),
-});
+export const MetricSchema = z
+  .object({
+    id: z.string().min(1).max(1_000),
+    name: z.string().min(1).max(200),
+    type: MetricTypeSchema,
+    definition: z.string().min(1).max(20_000),
+    formula: z.string().max(1_000).optional(),
+    target: z.string().min(1).max(1_000),
+    frequency: z.string().min(1).max(1_000),
+    owner: z.string().max(1_000).optional(),
+    frameLink: FrameLinkSchema,
+    status: z.enum(['proposed', 'accepted', 'edited', 'rejected']),
+  })
+  .strict();
 export type Metric = z.infer<typeof MetricSchema>;
 
-export const TaskSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  description: z.string(),
-  owner: z.string().optional(),
-  dependsOn: z.array(z.string()),
-  effort: z.enum(['S', 'M', 'L']),
-  frameLink: FrameLinkSchema.optional(),
-  status: z.enum(['todo', 'in-progress', 'done']),
-});
+export const TaskSchema = z
+  .object({
+    id: z.string().min(1).max(1_000),
+    title: z.string().min(1).max(200),
+    description: z.string().max(20_000),
+    owner: z.string().max(1_000).optional(),
+    dependsOn: z.array(z.string().max(1_000)).max(20),
+    effort: z.enum(['S', 'M', 'L']),
+    frameLink: FrameLinkSchema.optional(),
+    status: z.enum(['todo', 'in-progress', 'done']),
+  })
+  .strict();
 export type Task = z.infer<typeof TaskSchema>;
 
-export const PhaseSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  objective: z.string(),
-  exitGate: z.string(),
-  tasks: z.array(TaskSchema),
-});
+export const PhaseSchema = z
+  .object({
+    id: z.string().min(1).max(1_000),
+    name: z.string().min(1).max(200),
+    objective: z.string().max(20_000),
+    exitGate: z.string().max(20_000),
+    tasks: z.array(TaskSchema).max(40),
+  })
+  .strict();
 export type Phase = z.infer<typeof PhaseSchema>;
 
-export const ExtractedFactsSchema = z.object({
-  problem: z.string(),
-  users: z.string(),
-  process: z.string(),
-  data: z.string(),
-  valueHypothesis: z.string(),
-  constraints: z.array(z.string()),
-  assumptions: z.array(z.string()),
-});
+export const ExtractedFactsSchema = z
+  .object({
+    problem: z.string().max(20_000),
+    users: z.string().max(20_000),
+    process: z.string().max(20_000),
+    data: z.string().max(20_000),
+    valueHypothesis: z.string().max(20_000),
+    constraints: z.array(z.string().max(1_000)).max(40),
+    assumptions: z.array(z.string().max(1_000)).max(40),
+  })
+  .strict();
 export type ExtractedFacts = z.infer<typeof ExtractedFactsSchema>;
 
 export const CURRENT_SCHEMA_VERSION = 1 as const;
 
-export const AssessmentSchema = z.object({
-  schemaVersion: z.literal(CURRENT_SCHEMA_VERSION),
-  meta: z.object({
-    title: z.string(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-    author: z.string().optional(),
-  }),
-  input: z.object({
-    rawText: z.string(),
-    extractedFacts: ExtractedFactsSchema,
-  }),
-  fit: z.object({
-    dimensions: z.array(FitDimensionSchema),
-    verdict: FitVerdictSchema.or(z.literal('')),
-    verdictRationale: z.string(),
-    userOverrides: z.array(FitOverrideSchema),
-  }),
-  risks: z.array(RiskSchema),
-  frame: z.object({
-    F: FrameSectionSchema,
-    R: FrameSectionSchema,
-    A: FrameSectionSchema,
-    M: FrameSectionSchema,
-    E: FrameSectionSchema,
-  }),
-  metrics: z.array(MetricSchema),
-  plan: z.object({
-    phases: z.array(PhaseSchema),
-  }),
-  history: z.object({
-    stage: StageIdSchema,
-    completedStages: z.array(StageIdSchema),
-    staleStages: z.array(StageIdSchema).default([]),
-  }),
-});
+export const AssessmentSchema = z
+  .object({
+    schemaVersion: z.literal(CURRENT_SCHEMA_VERSION),
+    meta: z
+      .object({
+        title: z.string().max(200),
+        createdAt: z.string().max(1_000),
+        updatedAt: z.string().max(1_000),
+        author: z.string().max(1_000).optional(),
+      })
+      .strict(),
+    input: z
+      .object({
+        rawText: z.string().max(95_000),
+        extractedFacts: ExtractedFactsSchema,
+      })
+      .strict(),
+    fit: z
+      .object({
+        dimensions: z.array(FitDimensionSchema).max(9),
+        verdict: FitVerdictSchema.or(z.literal('')),
+        verdictRationale: z.string().max(20_000),
+        userOverrides: z.array(FitOverrideSchema).max(40),
+      })
+      .strict(),
+    risks: z.array(RiskSchema).max(40),
+    frame: z
+      .object({
+        F: FrameSectionSchema,
+        R: FrameSectionSchema,
+        A: FrameSectionSchema,
+        M: FrameSectionSchema,
+        E: FrameSectionSchema,
+      })
+      .strict(),
+    metrics: z.array(MetricSchema).max(40),
+    plan: z
+      .object({
+        phases: z.array(PhaseSchema).max(12),
+      })
+      .strict(),
+    history: z
+      .object({
+        stage: StageIdSchema,
+        completedStages: z.array(StageIdSchema).max(16),
+        staleStages: z.array(StageIdSchema).max(16).default([]),
+      })
+      .strict(),
+  })
+  .strict();
 
 export type Assessment = z.infer<typeof AssessmentSchema>;
 
@@ -296,7 +328,6 @@ export function migrateAssessment(raw: unknown): Assessment {
   const version = record.schemaVersion;
 
   if (version === undefined || version === 0) {
-    // Migrate v0/unversioned draft to v1
     record.schemaVersion = CURRENT_SCHEMA_VERSION;
     if (typeof record.history === 'object' && record.history !== null) {
       const hist = { ...(record.history as Record<string, unknown>) };

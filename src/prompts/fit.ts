@@ -5,10 +5,12 @@ import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedData } from './shared';
 
 export const FIT_PROMPT_VERSION = 'v1';
 
-export const FitRequestSchema = z.object({
-  rawText: z.string().max(40_000),
-  extractedFacts: ExtractedFactsSchema,
-});
+export const FitRequestSchema = z
+  .object({
+    rawText: z.string().max(40_000),
+    extractedFacts: ExtractedFactsSchema,
+  })
+  .strict();
 
 export const FitResponseSchema = z.object({
   dimensions: z.array(FitDimensionSchema).length(FIT_DIMENSIONS.length),

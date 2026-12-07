@@ -4,19 +4,34 @@ import { FRAME_DIMENSIONS, FRAME_ORDER } from '../config/frame';
 import { computeFitVerdict } from '../config/fit';
 import { slugifyTitle } from './storage';
 
+export function singleLine(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+export function escapeMarkdown(value: string): string {
+  const escaped = value
+    .replace(/\\/g, '\\\\')
+    .replace(/([`<>\[\]()])/g, '\\$1')
+    .replace(/^(\s*)(#{1,6}|[-*+>]|\d+\.)(\s)/gm, '$1\\$2$3');
+  return escaped;
+}
+
 export function buildMarkdownPlan(assessment: Assessment): string {
   const lines: string[] = [];
-  const title = assessment.meta.title || 'Untitled Assessment';
+  const title = escapeMarkdown(singleLine(assessment.meta.title || 'Untitled Assessment'));
+  const author = escapeMarkdown(singleLine(assessment.meta.author || 'Unassigned'));
   const computed = computeFitVerdict(assessment.fit.dimensions);
-  const verdict = assessment.fit.verdict || computed.verdict;
+  const verdict = escapeMarkdown(singleLine(assessment.fit.verdict || computed.verdict));
 
   lines.push(`# ${title} — FRAME Action Plan`);
   lines.push('');
-  lines.push(`- **Author:** ${assessment.meta.author || 'Unassigned'}`);
-  lines.push(`- **Updated:** ${assessment.meta.updatedAt.slice(0, 10)}`);
+  lines.push(`- **Author:** ${author}`);
+  lines.push(`- **Updated:** ${escapeMarkdown(singleLine(assessment.meta.updatedAt.slice(0, 10)))}`);
   lines.push(`- **Agentic Fit Verdict:** ${verdict} (${computed.totalScore}/${computed.maxScore})`);
   if (computed.blockingDimensions.length > 0) {
-    lines.push(`- **Blocking Dimensions:** ${computed.blockingDimensions.join(', ')}`);
+    lines.push(
+      `- **Blocking Dimensions:** ${computed.blockingDimensions.map((d) => escapeMarkdown(singleLine(d))).join(', ')}`
+    );
   }
   lines.push('');
 
@@ -25,20 +40,22 @@ export function buildMarkdownPlan(assessment: Assessment): string {
     lines.push('_No phases generated yet._');
   } else {
     for (const phase of assessment.plan.phases) {
-      lines.push(`### ${phase.name}`);
-      lines.push(`**Objective:** ${phase.objective}`);
-      lines.push(`**Exit Gate:** ${phase.exitGate}`);
+      lines.push(`### ${escapeMarkdown(singleLine(phase.name))}`);
+      lines.push(`**Objective:** ${escapeMarkdown(singleLine(phase.objective))}`);
+      lines.push(`**Exit Gate:** ${escapeMarkdown(singleLine(phase.exitGate))}`);
       lines.push('');
       for (const t of phase.tasks) {
         const box = t.status === 'done' ? '[x]' : '[ ]';
         const meta = [
-          `Effort: ${t.effort}`,
-          t.frameLink ? `FRAME: ${t.frameLink}` : null,
-          t.owner ? `Owner: ${t.owner}` : null,
+          `Effort: ${escapeMarkdown(singleLine(t.effort))}`,
+          t.frameLink ? `FRAME: ${escapeMarkdown(singleLine(t.frameLink))}` : null,
+          t.owner ? `Owner: ${escapeMarkdown(singleLine(t.owner))}` : null,
         ]
           .filter(Boolean)
           .join(' | ');
-        lines.push(`- ${box} **${t.title}** (${meta}) — ${t.description}`);
+        lines.push(
+          `- ${box} **${escapeMarkdown(singleLine(t.title))}** (${meta}) — ${escapeMarkdown(singleLine(t.description))}`
+        );
       }
       lines.push('');
     }

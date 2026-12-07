@@ -24,14 +24,21 @@ export function PrivacyPage({ onBack }: PrivacyPageProps) {
           until you download it as a JSON file.
         </p>
         <p>
+          <strong>Authentication &amp; rate limiting:</strong> Access to AI endpoints is gated by
+          Cloudflare Access. Your authenticated email from the verified Access JWT is used solely
+          for per-user rate limiting, daily spend-cap enforcement, and status-only audit logs — it
+          is not stored in any user database.
+        </p>
+        <p>
           <strong>What is sent to the LLM provider:</strong> When you trigger an AI analysis step
           (Extract, Fit, Risks, FRAME Questions, Metrics, or Action Plan), only the minimal text
           and structured fields required for that step are sent over HTTPS to our Cloudflare Pages
           Function, which forwards the request to OpenRouter.
         </p>
         <p>
-          <strong>No request/response logging:</strong> Our API functions log only HTTP status codes
-          and timings — never your prompt text, uploaded file contents, or model outputs.
+          <strong>No request/response logging:</strong> Our API functions log only HTTP status codes,
+          authenticated user identifier, and timings — never your prompt text, uploaded file
+          contents, or model outputs.
         </p>
         <p>
           <strong>No analytics or trackers:</strong> This application uses zero third-party

@@ -5,105 +5,43 @@ import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedData } from './shared';
 
 export const FRAME_QUESTIONS_PROMPT_VERSION = 'v1';
 
-export const FrameQuestionsRequestSchema = z.object({
-  rawText: z.string().max(40_000),
-  extractedFacts: ExtractedFactsSchema,
-  fitVerdict: z.string(),
-  acceptedRiskTitles: z.array(z.string()).max(30),
+export const FrameQuestionsRequestSchema = z
+  .object({
+    rawText: z.string().max(40_000),
+    extractedFacts: ExtractedFactsSchema,
+    fitVerdict: z.string().max(200),
+    acceptedRiskTitles: z.array(z.string().max(200)).max(40),
+  })
+  .strict();
+
+const DimensionDraftSchema = z.object({
+  seededAnswers: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(1_000),
+        suggestedAnswer: z.string().max(20_000),
+        skipRecommended: z.boolean().default(false),
+      })
+    )
+    .max(40),
+  followUpQuestions: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(1_000),
+        text: z.string().min(1).max(20_000),
+        suggestedAnswer: z.string().max(20_000).default(''),
+      })
+    )
+    .max(3),
 });
 
 export const FrameDraftResponseSchema = z.object({
   dimensions: z.object({
-    F: z.object({
-      seededAnswers: z.array(
-        z.object({
-          id: z.string(),
-          suggestedAnswer: z.string(),
-          skipRecommended: z.boolean().default(false),
-        })
-      ),
-      followUpQuestions: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            text: z.string().min(1),
-            suggestedAnswer: z.string().default(''),
-          })
-        )
-        .max(3),
-    }),
-    R: z.object({
-      seededAnswers: z.array(
-        z.object({
-          id: z.string(),
-          suggestedAnswer: z.string(),
-          skipRecommended: z.boolean().default(false),
-        })
-      ),
-      followUpQuestions: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            text: z.string().min(1),
-            suggestedAnswer: z.string().default(''),
-          })
-        )
-        .max(3),
-    }),
-    A: z.object({
-      seededAnswers: z.array(
-        z.object({
-          id: z.string(),
-          suggestedAnswer: z.string(),
-          skipRecommended: z.boolean().default(false),
-        })
-      ),
-      followUpQuestions: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            text: z.string().min(1),
-            suggestedAnswer: z.string().default(''),
-          })
-        )
-        .max(3),
-    }),
-    M: z.object({
-      seededAnswers: z.array(
-        z.object({
-          id: z.string(),
-          suggestedAnswer: z.string(),
-          skipRecommended: z.boolean().default(false),
-        })
-      ),
-      followUpQuestions: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            text: z.string().min(1),
-            suggestedAnswer: z.string().default(''),
-          })
-        )
-        .max(3),
-    }),
-    E: z.object({
-      seededAnswers: z.array(
-        z.object({
-          id: z.string(),
-          suggestedAnswer: z.string(),
-          skipRecommended: z.boolean().default(false),
-        })
-      ),
-      followUpQuestions: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            text: z.string().min(1),
-            suggestedAnswer: z.string().default(''),
-          })
-        )
-        .max(3),
-    }),
+    F: DimensionDraftSchema,
+    R: DimensionDraftSchema,
+    A: DimensionDraftSchema,
+    M: DimensionDraftSchema,
+    E: DimensionDraftSchema,
   }),
 });
 

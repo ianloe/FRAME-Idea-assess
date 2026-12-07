@@ -4,12 +4,17 @@ import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedData } from './shared';
 
 export const EXTRACT_PROMPT_VERSION = 'v1';
 
-export const ExtractRequestSchema = z.object({
-  rawText: z.string().min(20, 'Please provide at least 20 characters of business case text.').max(95_000),
-});
+export const ExtractRequestSchema = z
+  .object({
+    rawText: z
+      .string()
+      .min(20, 'Please provide at least 20 characters of business case text.')
+      .max(95_000),
+  })
+  .strict();
 
 export const ExtractResponseSchema = z.object({
-  suggestedTitle: z.string().min(1).max(120),
+  suggestedTitle: z.string().min(1).max(200),
   extractedFacts: ExtractedFactsSchema,
 });
 

@@ -6,8 +6,10 @@ import {
   migrateAssessment,
 } from '../schema/assessment';
 import { FRAME_DIMENSIONS, FRAME_ORDER } from '../config/frame';
+import { ExtractRequestSchema } from '../prompts/extract';
+import { RisksRequestSchema } from '../prompts/risks';
 
-describe('Assessment schema & migration', () => {
+describe('Assessment schema, bounds & migration', () => {
   it('creates a valid v1 empty assessment with seeded FRAME questions', () => {
     const empty = createEmptyAssessment();
     expect(empty.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
@@ -34,12 +36,29 @@ describe('Assessment schema & migration', () => {
     expect(() => migrateAssessment(future)).toThrow(AssessmentMigrationError);
   });
 
-  it('rejects tampered or malformed payloads', () => {
+  it('rejects tampered payloads, unknown keys (.strict), and oversized strings/arrays', () => {
     expect(() => migrateAssessment(null)).toThrow(AssessmentMigrationError);
     expect(() => migrateAssessment('not an object')).toThrow(AssessmentMigrationError);
-    const bad = createEmptyAssessment();
-    // @ts-expect-error intentional invalid stage
-    bad.history.stage = 'nonexistent';
-    expect(() => migrateAssessment(bad)).toThrow(AssessmentMigrationError);
+
+    const unknownKey = { ...createEmptyAssessment(), injectedAdmin: true };
+    expect(() => migrateAssessment(unknownKey)).toThrow(AssessmentMigrationError);
+
+    const oversizedTitle = createEmptyAssessment();
+    oversizedTitle.meta.title = 'A'.repeat(201);
+    expect(() => migrateAssessment(oversizedTitle)).toThrow(AssessmentMigrationError);
+
+    const oversizedArray = createEmptyAssessment();
+    oversizedArray.input.extractedFacts.constraints = Array.from({ length: 41 }, (_, i) => `c-${i}`);
+    expect(() => migrateAssessment(oversizedArray)).toThrow(AssessmentMigrationError);
+
+    expect(ExtractRequestSchema.safeParse({ rawText: 'X'.repeat(95_001) }).success).toBe(false);
+    expect(
+      RisksRequestSchema.safeParse({
+        rawText: 'hello',
+        extractedFacts: createEmptyAssessment().input.extractedFacts,
+        fitVerdict: 'V'.repeat(201),
+        fitDimensions: [],
+      }).success
+    ).toBe(false);
   });
 });

@@ -46,7 +46,15 @@ export async function parseAssessmentFile(file: File): Promise<Assessment> {
   if (file.size > MAX_JSON_BYTES) {
     throw new Error('File exceeds the 5 MB limit for saved assessments.');
   }
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (ext && ext !== 'json') {
+    throw new Error('Invalid file type. Please select a .json assessment file.');
+  }
   const text = await file.text();
+  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+  if (!trimmed.startsWith('{')) {
+    throw new Error('The selected file does not contain a JSON object.');
+  }
   return parseAssessmentJsonString(text);
 }
 

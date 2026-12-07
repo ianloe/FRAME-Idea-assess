@@ -1,4 +1,4 @@
-import type { Env } from '../_middleware';
+import type { Env, RequestData } from '../_middleware';
 import { callOpenRouterJson, OpenRouterError } from '../lib/openrouter';
 import { parseRequestBody } from '../lib/validate';
 import {
@@ -8,17 +8,19 @@ import {
   buildFrameQuestionsUserPrompt,
 } from '../../src/prompts/frameQuestions';
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<Env, string, RequestData> = async (context) => {
   const parsed = await parseRequestBody(context.request, FrameQuestionsRequestSchema);
   if (!parsed.ok) return parsed.response;
 
   try {
     const result = await callOpenRouterJson({
       env: context.env,
+      userEmail: context.data.userEmail,
       systemPrompt: FRAME_QUESTIONS_SYSTEM_PROMPT,
       userPrompt: buildFrameQuestionsUserPrompt(parsed.data),
       schema: FrameDraftResponseSchema,
       temperature: 0.2,
+      maxTokens: 4000,
     });
 
     return Response.json(result);

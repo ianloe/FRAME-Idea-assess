@@ -9,25 +9,27 @@ import { UNTRUSTED_DATA_INSTRUCTION, wrapUntrustedData } from './shared';
 
 export const RISKS_PROMPT_VERSION = 'v1';
 
-export const RisksRequestSchema = z.object({
-  rawText: z.string().max(40_000),
-  extractedFacts: ExtractedFactsSchema,
-  fitVerdict: z.string(),
-  fitDimensions: z.array(FitDimensionSchema),
-});
+export const RisksRequestSchema = z
+  .object({
+    rawText: z.string().max(40_000),
+    extractedFacts: ExtractedFactsSchema,
+    fitVerdict: z.string().max(200),
+    fitDimensions: z.array(FitDimensionSchema).max(9),
+  })
+  .strict();
 
 export const AiRiskItemSchema = z.object({
-  id: z.string().min(1),
+  id: z.string().min(1).max(1_000),
   category: RiskCategorySchema,
-  title: z.string().min(1),
-  description: z.string().min(1),
+  title: z.string().min(1).max(200),
+  description: z.string().min(1).max(20_000),
   likelihood: z.number().int().min(1).max(5),
   impact: z.number().int().min(1).max(5),
-  mitigation: z.string().min(1),
-  owner: z.string().optional(),
+  mitigation: z.string().min(1).max(20_000),
+  owner: z.string().max(1_000).optional(),
   frameLink: FrameLinkSchema,
   autonomyFlag: z.boolean(),
-  sourceCitation: z.string().min(1),
+  sourceCitation: z.string().min(1).max(20_000),
 });
 
 export const RisksResponseSchema = z.object({
